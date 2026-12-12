@@ -1,0 +1,43 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError, TimeoutError
+
+from travel.catalog.recommendations import router as recommendations_router
+from travel.catalog.events import router as events_router
+from travel.catalog.routes import router as catalog_router
+from travel.core.cache import destination_cache
+from travel.core.database import engine
+from travel.core.health import router as health_router
+from travel.core.settings import settings
+from travel.identity.accounts import router as accounts_router
+from travel.identity.signup_link import router as signup_link_router
+from travel.identity.social import router as social_router
+from travel.identity.passkeys import router as passkeys_router
+from travel.search.service import router as trip_search_router
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    try:
+        yield
+    finally:
+        destination_cache.close()
+        engine.dispose()
+
+
+app = FastAPI(title="Travel Wise API", version="1.0.0", lifespan=lifespan)
+accounts_router.include_router(passkeys_router)
+accounts_router.include_router(social_router)
+for router in (health_router, signup_link_router, accounts_router, catalog_router, events_router, recommendations_router, trip_search_router):
+    app.include_router(router)
+app.add_middleware(CORSMiddleware, allow_origins=[str(url).rstrip("/") for url in settings.cors_origins],
+                   allow_methods=["GET", "POST", "PATCH"], allow_headers=["Authorization", "Content-Type"])
+
+
+@app.exception_handler(OperationalError)
+@app.exception_handler(TimeoutError)
+async def database_unavailable(request, exc):
+    return JSONResponse({"detail": "Catalog temporarily unavailable"}, status_code=503)

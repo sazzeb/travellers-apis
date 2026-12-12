@@ -1,0 +1,9 @@
+name: travel
+channels:
+  - conda-forge
+dependencies:
+  - python=3.14
+  - pip
+  - llvm-openmp  # [osx]
+  - pip:
+      - -r requirements-dev.txt

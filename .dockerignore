@@ -1,0 +1,9 @@
+**
+!requirements.txt
+!alembic.ini
+!travel/
+!travel/**
+!migrations/
+!migrations/**
+**/__pycache__/
+**/*.pyc

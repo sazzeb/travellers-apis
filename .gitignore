@@ -1,0 +1,38 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+secrets/
+
+# Python, Conda, packaging, tests and editors
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.conda/
+env/
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage*
+htmlcov/
+.vscode/
+.idea/
+.DS_Store
+
+# Runtime state, datasets and learned models (not migrations)
+.local/
+data/
+models/
+*.duckdb*
+*.sqlite*
+*.log
+*.pid
+celerybeat-schedule*
+dump.rdb
