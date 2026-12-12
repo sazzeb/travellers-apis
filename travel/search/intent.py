@@ -9,6 +9,7 @@ import geonamescache
 from pydantic import BaseModel, ConfigDict, Field
 
 from .geography import find_city, gazetteer, normalize
+from travel.planning.builder import Builder
 
 NUMBERS = dict(zip("one two three four five six seven eight nine ten eleven twelve".split(), range(1, 13)))
 SOUTHERN_EUROPE = "AL AD BA HR GI GR IT MT ME MK PT SM RS SI ES VA".split()
@@ -32,7 +33,7 @@ class Origin(BaseModel):
 class Constraints(BaseModel):
     model_config = ConfigDict(extra="forbid")
     travelers: int = Field(default=1, ge=1, le=100)
-    nights: int = Field(default=2, ge=1, le=60)
+    nights: int = Field(default=2, ge=0, le=60)
     month: int | None = Field(default=None, ge=1, le=12)
     year: int | None = Field(default=None, ge=2000, le=2100)
     mode: Literal["fly", "drive", "unspecified"] = "unspecified"
@@ -56,6 +57,7 @@ class Constraints(BaseModel):
     excluded_interests: list[str] = Field(default_factory=list, max_length=30)
     child_ages: list[int] = Field(default_factory=list)
     mornings_only: bool = False
+    beach_day: bool = False
     rainy_day: bool = False
     shared_stay: bool = False
 
@@ -75,7 +77,8 @@ class Constraints(BaseModel):
 
 class SearchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    query: str = Field(min_length=1, max_length=3000)
+    query: str = Field(default="", max_length=3000)
+    builder: Builder | None = None
     constraints: Constraints | None = None
     limit: int | None = Field(default=None, ge=1, le=10)
     live_data: bool = True
@@ -134,6 +137,8 @@ def interpret(request):
             parsed[key] = int(m[1])
 
     capture("nights", r"(\d+)\s+nights?\b")
+    if "nights" not in parsed and (days := re.search(r"(\d+)[ -]days?\b", q)):
+        parsed["nights"] = int(days[1]) - 1
     capture("drive_hours", r"(\d+)\s+hours?\s+(?:drive|of|driving)")
     capture("travelers", r"(\d+)\s+(?:adults?|friends|people|travelers)\b")
     ages = [int(n) for n in re.findall(r"(\d+)[ -]year[ -]old", q)]
@@ -171,12 +176,26 @@ def interpret(request):
     excluded = [k for k, v in INTERESTS.items() if re.search(r"\b(?:no|avoid|without)\s+(?:" + v + r")\b", q)]
     parsed.update(interests=[k for k, v in INTERESTS.items() if k not in excluded and re.search(r"\b(?:" + v + r")\b", q)],
                   excluded_interests=excluded,
-                  mornings_only="morning" in q or "naps" in q, rainy_day=bool(re.search(r"rainy[ -]day", q)),
+                  mornings_only=bool(re.search(r"only (?:in the )?mornings?|mornings? only|afternoons? open|open afternoons?|naps", q)),
+                  beach_day=bool(re.search(r"\bbeach day\b|\bday at the beach\b", q)) and "beach" not in excluded,
+                  rainy_day=bool(re.search(r"rainy[ -]day", q)),
                   shared_stay="shared stay" in q)
     if "shared stay" in q and "including flights" in q and "meals" not in q:
         parsed["budget_scope"] = "transport_and_stay"
     if request.constraints:
         parsed.update(request.constraints.model_dump(exclude_unset=True))
+    if request.builder:
+        parsed.update(request.builder.overrides())
+        if len(origins) == 1 and not (request.constraints and "origins" in request.constraints.model_fields_set):
+            parsed["origins"] = [Origin(city=origins[0].city, travelers=parsed.get("travelers", 1))]
+    if not (request.builder and request.builder.start_date):
+        iso_dates = [date.fromisoformat(v) for v in re.findall(r"\b20\d\d-\d\d-\d\d\b", q)]
+        if iso_dates:
+            parsed.update(month=iso_dates[0].month, year=iso_dates[0].year)
+        if len(iso_dates)==2 and not (request.builder and request.builder.days):
+            parsed["nights"] = (iso_dates[1]-iso_dates[0]).days
+    if not q.strip() and not (request.builder or request.constraints):
+        raise ValueError("Provide a query, builder or constraints")
     if parsed.get("month") and not parsed.get("year"):
         parsed["year"] = date.today().year + (parsed["month"] < date.today().month)
     count = re.search(r"\b(?:compare|show|suggest|recommend|top)\s+(\d+)\s+(?:destinations?|places?|options?|cities|trips?|getaways?|recommendations?)\b", q)

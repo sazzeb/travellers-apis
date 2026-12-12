@@ -8,6 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class DatasetSettings(BaseSettings):
     search_data_dir: Path = Path("data/search")
     foursquare_access_token: SecretStr | None = None
+    foursquare_places_api_key: SecretStr | None = None
     ticketmaster_api_key: SecretStr | None = None
     open_meteo_api_key: SecretStr | None = None
     dataset_raw_dir: Path = Path("data/raw")

@@ -1,0 +1,448 @@
+{
+  "ACCOMMODATION": {
+    "Stay type": [
+      "Hotel",
+      "Boutique hotel",
+      "Resort",
+      "Apartment",
+      "Serviced apartment",
+      "Vacation rental",
+      "Hostel",
+      "Guesthouse",
+      "Bed & breakfast",
+      "Homestay",
+      "Cabin",
+      "Villa",
+      "Farm stay",
+      "Campsite",
+      "Glamping",
+      "RV site",
+      "All-inclusive resort"
+    ],
+    "Room & facilities": [
+      "Private room",
+      "Entire place",
+      "Dorm bed",
+      "Kitchen",
+      "Breakfast",
+      "Wi-Fi",
+      "Pool",
+      "Laundry",
+      "Parking",
+      "Workspace",
+      "Family rooms"
+    ],
+    "Requirements": [
+      "Step-free room",
+      "Pet friendly",
+      "Free cancellation",
+      "Pay at property",
+      "Near transit",
+      "Rating 4+",
+      "Include fees",
+      "Unknown price OK"
+    ]
+  },
+  "TRANSPORTATION": {
+    "Getting to the destination": [
+      "Flight",
+      "Train",
+      "Bus or coach",
+      "Drive",
+      "Ferry",
+      "Cruise",
+      "Multimodal"
+    ],
+    "Getting around": [
+      "Walk",
+      "Bike",
+      "Public transit",
+      "Rideshare",
+      "Taxi",
+      "Rental car",
+      "Airport shuttle",
+      "Private transfer",
+      "Ferry"
+    ],
+    "Route limits": [
+      "Direct only",
+      "1 connection max",
+      "Flexible airports",
+      "Avoid overnight routes",
+      "Max travel time",
+      "Max walking distance",
+      "Accessible transfer",
+      "Luggage included"
+    ],
+    "Trip model": [
+      "Round trip",
+      "One way",
+      "Multi-city",
+      "Open jaw"
+    ]
+  },
+  "ACTIVITY_TIMES": {
+    "Suggested windows": [
+      "Any time",
+      "Early morning · 06–09",
+      "Morning · 09–12",
+      "Afternoon · 12–17",
+      "Evening · 17–21",
+      "Late night · 21–02",
+      "Custom hours"
+    ],
+    "Duration & buffer": [
+      "Under 1 hour",
+      "1–2 hours",
+      "Half day",
+      "Full day",
+      "30-min buffer",
+      "Avoid back-to-back"
+    ],
+    "Availability rules": [
+      "Weekdays",
+      "Weekends",
+      "Open during my window",
+      "Show unknown hours",
+      "Hide unknown hours"
+    ]
+  },
+  "SHOPPING": {
+    "Store or market": [
+      "Local markets",
+      "Farmers markets",
+      "Flea markets",
+      "Vintage & thrift",
+      "Independent boutiques",
+      "Department stores",
+      "Malls",
+      "Outlets",
+      "Duty free",
+      "Night markets"
+    ],
+    "What to buy": [
+      "Crafts & ceramics",
+      "Souvenirs",
+      "Fashion",
+      "Books & records",
+      "Local food",
+      "Jewelry",
+      "Antiques",
+      "Outdoor gear"
+    ],
+    "Visit preferences": [
+      "Open on trip dates",
+      "Open during my hours",
+      "Walkable",
+      "Step-free entrance",
+      "Locally made",
+      "Tax-free shopping",
+      "Indoor"
+    ],
+    "Purchase budget": [
+      "No cap",
+      "Under $25",
+      "Under $50",
+      "Under $100",
+      "Custom amount"
+    ]
+  },
+  "CULTURE_HISTORY": {
+    "Site or experience": [
+      "UNESCO heritage",
+      "Museums",
+      "Art galleries",
+      "Historic districts",
+      "Architecture",
+      "Monuments",
+      "Archaeology",
+      "Religious sites",
+      "Living traditions",
+      "Performing arts",
+      "Memorials",
+      "Local festivals",
+      "Cultural workshops"
+    ],
+    "How to visit": [
+      "Self-guided",
+      "Local guide",
+      "Audio guide",
+      "Small group",
+      "Private tour",
+      "Family friendly",
+      "Language options"
+    ],
+    "Access & ticketing": [
+      "Free entry",
+      "Timed entry",
+      "Skip the line",
+      "Step-free route",
+      "Quiet hours",
+      "Allow unverified hours"
+    ]
+  },
+  "ACTIVITIES_RECREATION": {
+    "Outdoor activities": [
+      "Hiking",
+      "Cycling",
+      "Kayaking",
+      "Snorkeling",
+      "Diving",
+      "Surfing",
+      "Skiing",
+      "Climbing",
+      "Wildlife viewing",
+      "Gardens",
+      "Beaches",
+      "Boat tours",
+      "Scenic drives"
+    ],
+    "Indoor & social": [
+      "Classes & workshops",
+      "Escape rooms",
+      "Theme parks",
+      "Games & arcades",
+      "Spas",
+      "Photography",
+      "Family attractions",
+      "Sports venues"
+    ],
+    "Effort, equipment & access": [
+      "Easy",
+      "Moderate",
+      "Challenging",
+      "Equipment included",
+      "Beginner friendly",
+      "Group activity",
+      "Solo friendly",
+      "Step-free"
+    ],
+    "Typical duration": [
+      "Under 1 hour",
+      "1–2 hours",
+      "Half day",
+      "Full day",
+      "Multi-day"
+    ]
+  },
+  "FOOD_DRINK": {
+    "Food experiences": [
+      "Local cuisine",
+      "Street food",
+      "Food tours",
+      "Cafés",
+      "Bakeries",
+      "Pubs",
+      "Fine dining",
+      "Cooking classes",
+      "Farmers markets",
+      "Tea & coffee",
+      "Vineyards"
+    ],
+    "Dietary needs": [
+      "Vegetarian",
+      "Vegan",
+      "Halal",
+      "Kosher",
+      "Gluten-free",
+      "Allergy information",
+      "Alcohol-free"
+    ],
+    "Meal & access": [
+      "Breakfast",
+      "Lunch",
+      "Dinner",
+      "Late-night",
+      "Takeout",
+      "Reservations",
+      "Outdoor seats",
+      "Step-free"
+    ]
+  },
+  "EVENTS_NIGHTLIFE": {
+    "Event type": [
+      "Concerts",
+      "Festivals",
+      "Theatre",
+      "Comedy",
+      "Sports",
+      "Exhibitions",
+      "Conferences",
+      "Conventions",
+      "Community events",
+      "Nightclubs",
+      "Live music",
+      "Family shows"
+    ],
+    "Practical filters": [
+      "In my trip window",
+      "Known start time",
+      "Free admission",
+      "Accessible seating",
+      "Age restrictions",
+      "Indoor",
+      "Outdoor",
+      "Ticketed"
+    ],
+    "Time preferences": [
+      "Matinee",
+      "Evening",
+      "Late night",
+      "Include unverified times"
+    ]
+  },
+  "NATURE_OUTDOORS": {
+    "Landscape": [
+      "National parks",
+      "Beaches",
+      "Mountains",
+      "Lakes",
+      "Forests",
+      "Desert",
+      "Waterfalls",
+      "Nature reserves",
+      "Botanical gardens",
+      "Coastal walks"
+    ],
+    "Experience": [
+      "Wildlife",
+      "Birdwatching",
+      "Stargazing",
+      "Photography",
+      "Picnic",
+      "Gardens",
+      "Scenic rail"
+    ],
+    "Weather comfort": [
+      "Warm",
+      "Mild",
+      "Cool",
+      "Snow okay",
+      "Avoid heavy rain",
+      "Avoid heat",
+      "Indoor fallback"
+    ]
+  },
+  "WELLNESS_RELAXATION": {
+    "Experiences": [
+      "Spas",
+      "Thermal baths",
+      "Yoga",
+      "Meditation",
+      "Wellness retreat",
+      "Swimming",
+      "Quiet gardens",
+      "Beach time"
+    ],
+    "Environment": [
+      "Quiet hours",
+      "Adults-only",
+      "Private access",
+      "Small groups",
+      "Indoor backup",
+      "Step-free route"
+    ]
+  },
+  "ACCESSIBILITY": {
+    "Movement & facilities": [
+      "Step-free entrance",
+      "Wheelchair-accessible route",
+      "Accessible toilet",
+      "Elevator",
+      "Accessible parking",
+      "Transfer assistance",
+      "Accessible room"
+    ],
+    "Sensory & communication": [
+      "Quiet hours",
+      "Low-stimulation spaces",
+      "Audio description",
+      "Captions",
+      "Sign-language support",
+      "Service animals",
+      "Verified language support"
+    ],
+    "Evidence": [
+      "Verified details only",
+      "Show unverified separately",
+      "Ask provider",
+      "Save as must-have"
+    ]
+  },
+  "PRACTICAL_NEEDS": {
+    "Traveling with": [
+      "Children",
+      "Infants",
+      "Older travelers",
+      "Pets",
+      "Group of friends",
+      "Work travel"
+    ],
+    "Practical preferences": [
+      "Near medical services",
+      "Public restrooms",
+      "Luggage storage",
+      "Reliable Wi-Fi",
+      "Remote-work space",
+      "Low walking distance",
+      "Free cancellation",
+      "Pay at arrival"
+    ],
+    "Search visibility": [
+      "Show free places",
+      "Show verified hours",
+      "Keep indoor alternatives",
+      "Prefer less crowded places"
+    ]
+  },
+  "TRIP_STYLE": {
+    "Travel style": [
+      "City break",
+      "Beach escape",
+      "Road trip",
+      "Nature getaway",
+      "Culture trip",
+      "Food trip",
+      "Shopping break",
+      "Wellness",
+      "Adventure",
+      "Family holiday",
+      "Honeymoon",
+      "Work & leisure",
+      "Multi-city"
+    ],
+    "Pace": [
+      "Relaxed",
+      "Balanced",
+      "Packed"
+    ],
+    "Preferences": [
+      "Hidden gems",
+      "Popular sights",
+      "Less walking",
+      "More downtime",
+      "Guided",
+      "Independent"
+    ]
+  },
+  "SEARCH_RULES": {
+    "Must have": [
+      "Within total trip budget",
+      "Verified accessibility",
+      "Open during my window"
+    ],
+    "Preferred": [
+      "Markets",
+      "Culture",
+      "Morning activities"
+    ],
+    "Exclude": [
+      "Overnight transport",
+      "Strenuous activities"
+    ],
+    "If a field is missing": [
+      "Show as needs review",
+      "Hide for strict filters"
+    ]
+  }
+}

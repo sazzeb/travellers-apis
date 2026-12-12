@@ -4,6 +4,7 @@ import re
 
 from fastapi import APIRouter, HTTPException
 from pydantic import ValidationError
+from travel.planning import service as detailed_planning
 
 from .budget import estimate
 from .catalog import Base, catalog
@@ -119,7 +120,7 @@ def describe(match, trip, weather):
             "sources": list(dict.fromkeys(base.sources)), "local_data": match.signals}
 
 
-@router.post("/search", response_model=SearchResult, response_model_exclude_unset=True)
+@router.post("/overview", response_model=SearchResult, response_model_exclude_unset=True)
 def search(request: SearchRequest):
     try:
         trip, limit = interpret(request)
@@ -148,3 +149,7 @@ def search(request: SearchRequest):
             "model": {"fare_reference_year": year, "ranking": "preference evidence, budget fit, then domestic LambdaMART affordability",
                       "fare_ranges": "LightGBM P10/P50/P90 of historical one-way market averages, doubled; not individual ticket prices"},
             "ticketmaster_sample": status, "recommendations": [describe(r, trip, weather.get(r.base.key)) for r in ranked]}
+
+
+router.add_api_route("/search/options", detailed_planning.options, methods=["GET"])
+router.add_api_route("/search", detailed_planning.search, methods=["POST"])

@@ -19,3 +19,4 @@ email-validator>=2.2,<3
 argon2-cffi>=23,<26
 lightgbm>=4.5,<5
 geonamescache>=3,<4
+mwparserfromhell>=0.7,<1

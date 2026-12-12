@@ -45,7 +45,7 @@ def test_rank_budget_and_unverified_requirements(monkeypatch):
     bases.append(Base("distant", "Distant park", city, 35.8, -98.4, "park"))
     monkeypatch.setattr(service, "catalog", lambda: (bases, {}, None, {}, None))
     client = TestClient(app)
-    r = client.post("/api/v1/trips/search", json={"query": FAMILY, "live_data": False,
+    r = client.post("/api/v1/trips/overview", json={"query": FAMILY, "live_data": False,
                                                   "constraints": {"room_nightly_usd": 200}})
     assert r.status_code == 200
     results = r.json()["recommendations"]
@@ -56,7 +56,7 @@ def test_rank_budget_and_unverified_requirements(monkeypatch):
         assert row["costs"]["lodging"] == 200 * 3 * 5
         assert row["costs"]["over_by"] > 0
         assert len(row["itinerary"]) == 5 and row["rainy_day_idea"]
-    empty = client.post("/api/v1/trips/search", json={"query": FAMILY, "live_data": False,
+    empty = client.post("/api/v1/trips/overview", json={"query": FAMILY, "live_data": False,
                                                       "constraints": {"drive_hours": 0.05}})
     assert empty.json()["recommendations"] == []
 

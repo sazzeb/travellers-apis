@@ -22,7 +22,8 @@ class CostEstimate(BaseModel):
     rooms: int
     lodging_type: str
     nightly_allowance_per_unit: float
-    lodging: int
+    lodging: float
+    subtotal_excluding_transport: float
     meals: int
     activities: int
     total: float | None
