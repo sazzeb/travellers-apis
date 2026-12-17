@@ -33,12 +33,15 @@ def distance(lat1, lon1, lat2, lon2):
 @lru_cache(maxsize=1)
 def gazetteer():
     source = geonamescache.GeonamesCache()
+    states = source.get_us_states()
     cities = {}
     for record in sorted(source.get_cities().values(), key=lambda r: r["population"]):
         city = City(record["name"], record["countrycode"], record["admin1code"],
                     record["latitude"], record["longitude"])
         cities[normalize(city.name)] = city
         cities[normalize(city.market)] = city
+        if city.country == "US" and city.state in states:
+            cities[normalize(f"{city.name}, {states[city.state]['name']}")] = city
         cities[normalize(f"{city.name}, {city.country}")] = city
     countries = source.get_countries()
     return cities, countries

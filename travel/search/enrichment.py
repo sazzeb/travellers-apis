@@ -1,6 +1,7 @@
 """Bounded live enrichment. No traveler details or free-text prompts leave the API."""
 import calendar
 import json
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from functools import lru_cache
@@ -13,45 +14,61 @@ from urllib.request import urlopen
 from fastapi import HTTPException
 
 from travel.catalog.events import discovery_events
+from travel.catalog.event_store import offline_events, store_path
 from travel.core.settings import settings
 from .geography import normalize
 
 
 @lru_cache(maxsize=64)
-def music_sample(country, month, year, cache_hour):
-    params = {"countryCode": country, "classificationName": "Music", "size": 150}
-    if month:
-        last = calendar.monthrange(year, month)[1]
-        params.update(startDateTime=f"{year}-{month:02}-01T00:00:00Z",
-                      endDateTime=f"{year}-{month:02}-{last}T23:59:59Z")
+def music_sample(country, month, year, cache_hour, snapshot_revision=None):
+    first = date(year, month or 1, 1)
+    last = date(year, month or 12, calendar.monthrange(year, month or 12)[1])
+    if snapshot_revision is not None:
+        rows = offline_events(country=country, start=first.isoformat(), end=last.isoformat(),
+                              segment="music")
+    else:
+        rows = discovery_events({
+            "countryCode": country, "classificationName": "Music", "size": 200,
+            "localStartDateTime": f"{first}T00:00:00,{last}T23:59:59",
+        })
     found = {}
-    for event in discovery_events(params):
-        if event.get("dates", {}).get("status", {}).get("code") == "cancelled":
+    for event in rows:
+        if event.get("dates", {}).get("status", {}).get("code") in {"cancelled", "canceled", "postponed"}:
             continue
         for venue in event.get("_embedded", {}).get("venues", []):
-            city = normalize(venue.get("city", {}).get("name", ""))
+            city = normalize(venue.get("city", {}).get("name") or "")
+            if not city or not venue.get("name"):
+                continue
             state = venue.get("state", {}).get("stateCode", "")
             found.setdefault((city, state if country == "US" else ""), {
                 "name": event["name"], "venue": venue["name"], "url": event.get("url"),
+                "availability_url": f"/api/v1/events/{event['id']}/availability",
+                "ticket_availability": "unknown",
                 "date": event["dates"]["start"].get("localDate")})
     return found
 
 
 def events_for(trip, live):
-    if not live or "music" not in trip.interests:
+    if "music" not in trip.interests or not live and not store_path().is_file():
         return {}, "not requested"
     countries = trip.countries or list({o.country for o in trip_origin_cities(trip)})
     if len(countries) != 1:
         return {}, "no single search country"
+    args = (countries[0], trip.month, trip.year or date.today().year, int(time() // 3600))
+    if live:
+        try:
+            return music_sample(*args), countries[0]
+        except (HTTPException, ValueError, KeyError, TypeError):
+            pass
     try:
-        return music_sample(countries[0], trip.month, trip.year or date.today().year, int(time() // 3600)), countries[0]
-    except (HTTPException, ValueError, KeyError, TypeError):
+        return music_sample(*args, store_path().stat().st_mtime_ns), countries[0]
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
         return {}, "unavailable"
 
 
 def trip_origin_cities(trip):
-    from .geography import find_city
-    return [find_city(group.city) for group in trip.origins]
+    from .airports import departure_city
+    return [departure_city(group.city) for group in trip.origins]
 
 
 @lru_cache(maxsize=128)

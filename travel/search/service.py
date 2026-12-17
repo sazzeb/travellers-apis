@@ -7,6 +7,8 @@ from pydantic import ValidationError
 from travel.planning import service as detailed_planning
 
 from .budget import estimate
+from .flights import attach_round_trips
+from travel.planning.preferences import start_date
 from .catalog import Base, catalog
 from .enrichment import events_for, trip_origin_cities, typical_weather
 from .geography import distance, find_city, normalize
@@ -51,7 +53,7 @@ def shortlist(trip, bases, fares, prices, events, event_country, local_signals, 
         if trip.mode == "fly" and base.kind == "park":
             continue
         costs, hours, rank = estimate(base, trip, fares, prices.get(city.country, 1))
-        if trip.drive_hours and hours > trip.drive_hours:
+        if trip.drive_hours and (hours is None or hours > trip.drive_hours):
             continue
         evidence = base.evidence.copy()
         event = events.get((normalize(city.name), city.state if city.country == "US" else "")) if city.country == event_country and base.kind == "city" else None
@@ -132,6 +134,7 @@ def search(request: SearchRequest):
     events, status = events_for(trip, request.live_data)
     local_signals, release_status = signals_for(bases, trip)
     ranked = shortlist(trip, bases, fares, prices, events, status, local_signals, limit)
+    attach_round_trips([(r.base, r.budget) for r in ranked], request, trip, start_date(request, trip))
     weather = typical_weather([r.base for r in ranked], trip.month) if request.live_data else {}
     notes = ["USD planning allowances are not quotes. Room rates, meal and activity costs come from the interpreted constraints.",
              "Shared stay assumes one whole rental; otherwise two people per room. Confirm occupancy, taxes, fees and availability. Meals and activities cover nights plus one day."]

@@ -5,7 +5,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import re
 
-from travel.search.budget import estimate
+from travel.search.budget import estimate, update_totals
+from travel.search.airports import departure_city
 from travel.search.catalog import Base
 from travel.search.geography import City, distance, find_city, normalize
 from travel.search.intent import state_names
@@ -88,15 +89,18 @@ def as_base(stay):
     return Base(stay.id, stay.city, city, stay.lat, stay.lon)
 
 
-def compare(stay, trip, prefs, first, fares, prices, local_themes):
+def compare(stay, trip, prefs, first, fares, prices, local_themes, defer_transport_budget=False,
+            *, defer_rating=False):
     base = as_base(stay)
     if not trip.destination and any(
         distance(o.latitude, o.longitude, stay.lat, stay.lon) < 5
-        for o in (find_city(g.city) for g in trip.origins)
+        for o in (departure_city(g.city) for g in trip.origins)
     ):
         return None
     matched, unknown = {}, set()
     actual = {canonical(a) for a in stay.amenities}
+    if "step free entrance" in prefs.required and "step free entrance" not in actual:
+        return None
     description = normalize(stay.description or "")
     for amenity, pattern in {
         "pool": r"swimming pool|outdoor pool|indoor pool",
@@ -140,6 +144,10 @@ def compare(stay, trip, prefs, first, fares, prices, local_themes):
             matched[amenity] = "Supplier-listed lodging amenity"
         else:
             unknown.add(amenity)
+    if "verified access only" in prefs.selected.get("SEARCH_RULES", set()) and (
+        unknown & prefs.selected.get("ACCESSIBILITY", set())
+    ):
+        return None
 
     quote = stay.quote
     units = trip.rooms or (1 if trip.shared_stay else (trip.travelers + 1) // 2)
@@ -173,34 +181,51 @@ def compare(stay, trip, prefs, first, fares, prices, local_themes):
     costs, hours, rank = estimate(
         base, pricing_trip, fares, prices.get(stay.country, 1)
     )
+    if prefs.builder.purchase_allowance:
+        costs["shopping_allowance_usd"] = prefs.builder.purchase_allowance
+        costs["subtotal_excluding_transport"] = round(
+            costs["subtotal_excluding_transport"] + prefs.builder.purchase_allowance, 2)
+        update_totals(costs, trip)
     if trip.drive_hours and (hours is None or hours > trip.drive_hours):
         return None
     if "within total trip budget" in prefs.required:
-        if costs["over_by"]:
+        if costs["over_by"] and not defer_transport_budget:
             return None
         # The rest of the trip still uses allowances, even with a lodging quote.
         unknown.add("verified total trip price")
     if "open during my window" in prefs.required and not stay.opening_windows:
         unknown.add("open during my window")
-    if prefs.strict and unknown:
+    if prefs.strict and unknown and not (defer_rating and unknown == {"rating"}):
+        return None
+    if prefs.builder.require_complete_stay and not defer_rating and not (
+        stay.rating_out_of_five is not None and (use_quote or stay.booking_url)
+        and len(set(stay.photos)) >= 2
+    ):
         return None
     near = local_themes.get(stay.id, set())
-    fit = len(prefs.themes & near)
-    score = (
-        -len(unknown),
+    fit = len(prefs.discovery_tags & near)
+    priority = (
         costs["budget_status"] != "over_estimated_budget",
+        costs["budget_status"] == "within_estimated_budget",
         not trip.hotel_cap_usd
         or costs["nightly_allowance_per_unit"] <= trip.hotel_cap_usd,
+        -len(unknown),
         fit,
+    )
+    score = (
+        priority,
         len(matched),
-        costs["budget_status"] == "within_estimated_budget",
         -(costs["over_by"] or 0),
         use_quote,
+        sum((bool(use_quote or stay.booking_url), stay.rating_out_of_five is not None,
+             len(set(stay.photos)) >= 2)),
         stay.rating_out_of_five or 0,
+        bool(stay.photos),
         rank if rank is not None else -100,
         bool(stay.description),
         bool(stay.website),
         len(near),
+        -costs["known_minimum_usd"],
         stay.id,
     )
     if quote and not use_quote:
@@ -214,12 +239,13 @@ def diversified(candidates, limit, miles):
     pool = sorted(candidates, key=lambda a: a.score, reverse=True)
     chosen, countries, cities = [], Counter(), Counter()
     while pool and len(chosen) < limit:
-        # Prefer the least represented country, then city, then the best remaining fit.
-        winner = min(
+        # Diversity breaks ties after budget, lodging requirements and local interest fit.
+        winner = max(
             pool,
             key=lambda a: (
-                countries[a.stay.country],
-                cities[(a.stay.country, a.stay.city)],
+                a.score[0],
+                -countries[a.stay.country],
+                -cities[(a.stay.country, a.stay.city)],
             ),
         )
         chosen.append(winner)

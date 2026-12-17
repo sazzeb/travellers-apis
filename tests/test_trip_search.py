@@ -38,6 +38,15 @@ def test_prompt_intent(query, limit, people, nights):
         assert trip.child_ages == [4, 8] and trip.mornings_only and trip.rainy_day
 
 
+def test_android_labeled_departure():
+    request = SearchRequest(query="Leaving from: Denton, Texas; Departure date: Dec 16, 2026; Return date: Jan 7, 2027; Party type: Solo; Pets & assistance: Pets",
+                            builder={"start_date": "2026-12-16", "end_date": "2027-01-07", "party": "Solo"})
+    trip, _ = interpret(request)
+    assert [(o.city, o.travelers) for o in trip.origins] == [("Denton, TX", 1)]
+    assert trip.nights == 22
+    assert find_city("Denton, Texas") == find_city("Denton, TX")
+
+
 def test_rank_budget_and_unverified_requirements(monkeypatch):
     city = find_city("Dallas, TX")
     bases = [Base(f"test:{i}", f"Park {i}", city, 32.9 + i / 100, -96.9, "park",
@@ -68,7 +77,7 @@ def test_invalid_group_size():
 
 
 def test_regional_search_and_exclusion():
-    trip, _ = interpret(SearchRequest(query="Weekend in Texas with museums but no nightlife"))
+    trip, _ = interpret(SearchRequest(query="Weekend in Texas with museums but no nightlife from Dallas"))
     assert trip.countries == ["US"] and trip.us_states == ["TX"]
     assert trip.interests == ["museums"] and trip.excluded_interests == ["nightlife"]
 

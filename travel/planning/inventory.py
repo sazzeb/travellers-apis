@@ -46,10 +46,22 @@ def area_tags(path, index_version):
     points = defaultdict(list)
     with inventory(path) as db:
         rows = db.execute("""SELECT country,lat,lon,id,kind,json_extract(payload,'$.name'),
-                             json_extract(payload,'$.description'),json_extract(payload,'$.tags')
+                             json_extract(payload,'$.description'),json_extract(payload,'$.tags'),
+                             json_extract(payload,'$.amenities'),json_extract(payload,'$.upgrades'),
+                             json_extract(payload,'$.event_category')
                              FROM place WHERE kind!='stay'""")
-        for country, lat, lon, identifier, kind, name, description, tags in rows:
+        for country, lat, lon, identifier, kind, name, description, tags, amenities, upgrades, event in rows:
             eligible = activity_tags(identifier, kind, name, description, json.loads(tags or "[]"))
+            # Discovery hints only. A paid option is evidence only after selection.
+            if amenities and amenities != "[]":
+                eligible.update(json.loads(amenities))
+            if upgrades and upgrades != "[]":
+                for option in json.loads(upgrades):
+                    eligible.update(option.get("tags", []))
+            if event:
+                eligible.add(event)
+            if kind in {"buy", "do"}:
+                eligible.add("shopping" if kind == "buy" else "recreation")
             for tag in {kind, *(canonical(t) for t in eligible)}:
                 points[country, tag].append((lat, lon))
     return spatial_indexes(points)

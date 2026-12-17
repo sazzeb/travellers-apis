@@ -50,14 +50,13 @@ def read_openstreetmap(path: Path):
 
 
 def read_ticketmaster(path: Path):
-    import ijson
-    opener = gzip.open if path.suffix == ".gz" else open
-    with opener(path, "rb") as stream:
-        for event in ijson.items(stream, "events.item"):
-            venue = event.get("venue") or {}
-            day = event.get("eventStartLocalDate")
-            if day and event.get("eventStatus") not in ("cancelled", "canceled"):
-                yield event["eventId"], day, venue.get("venueLatitude"), venue.get("venueLongitude")
+    from travel.catalog.event_store import feed_rows
+
+    for event in feed_rows(path):
+        venue = event.get("venue") or {}
+        day = event.get("eventStartLocalDate")
+        if day and event.get("eventStatus") not in ("cancelled", "canceled"):
+            yield event["eventId"], day, venue.get("venueLatitude"), venue.get("venueLongitude")
 
 
 def read_open_meteo(path: Path):

@@ -9,9 +9,11 @@ MARKET = re.compile(r"\b(?:markets?|bazaar|mercat[oi]?|mercados?|march[eé]|mark
 
 
 def activity_tags(identifier, kind, name, description, tags):
-    if not identifier.startswith("wv:"):
-        return set(tags)
     tags = set(tags)
+    if kind == "eat" and re.search(r"\b(?:restaurant|bistro|pizzeria|diner|steakhouse|ristorante)\b", name, re.I):
+        tags.add("restaurant")
+    if not identifier.startswith("wv:"):
+        return tags
     # Guide prose also mentions nearby, proposed and former World Heritage sites.
     # The planner uses the official UNESCO dataset to substantiate that preference.
     tags.difference_update({"unesco", "beach", "markets", "hiking"})

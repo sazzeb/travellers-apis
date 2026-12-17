@@ -1,15 +1,21 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import AnyHttpUrl, HttpUrl, PostgresDsn, RedisDsn, SecretStr, model_validator
+from pydantic import AliasChoices, AnyHttpUrl, Field, HttpUrl, PostgresDsn, RedisDsn, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class DatasetSettings(BaseSettings):
+    skyscanner_api_key: SecretStr | None = None
     search_data_dir: Path = Path("data/search")
     foursquare_access_token: SecretStr | None = None
-    foursquare_places_api_key: SecretStr | None = None
+    foursquare_places_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("foursquare_places_api_key", "foursqauere_api_key"),
+    )
+    foursquare_places_profile: Literal["pro", "premium"] = "premium"
     ticketmaster_api_key: SecretStr | None = None
+    ticketmaster_inventory_api_key: SecretStr | None = None
     open_meteo_api_key: SecretStr | None = None
     dataset_raw_dir: Path = Path("data/raw")
     dataset_features_dir: Path = Path("data/features")

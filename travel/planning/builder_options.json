@@ -82,6 +82,9 @@
     ]
   },
   "ACTIVITY_TIMES": {
+    "Earliest start": ["09:00", "12:00", "17:00"],
+    "Latest start": ["12:00", "17:00", "21:00"],
+    "Days of week": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
     "Suggested windows": [
       "Any time",
       "Early morning · 06–09",
@@ -425,7 +428,24 @@
       "Independent"
     ]
   },
+  "TRAVEL_PARTY": {
+    "Pets & assistance": ["Pets", "Service animals", "Mobility assistance", "Accessible room"],
+    "Rooms & beds": ["Private room", "Twin beds", "Double bed"]
+  },
+  "BUDGET_CURRENCY": {
+    "Budget limit": ["Hard cap", "Custom range", "No cap"],
+    "Apply to": ["Total trip", "Per person", "Per day", "Per night"],
+    "Currency": ["USD", "EUR", "GBP", "CAD", "JPY", "Local currency"],
+    "Included costs": ["Round-trip transport", "Stays", "Food, activities & local travel", "Fees & contingency"]
+  },
+  "MUST_HAVES_EXCLUSIONS": {
+    "Must have": ["Within total trip budget", "Step-free entrance"],
+    "Preferred": ["Markets, culture and morning activities"],
+    "Exclude": ["Overnight transport", "Strenuous activities", "Specific categories"]
+  },
   "SEARCH_RULES": {
+    "Accessibility evidence": ["Show unverified separately", "Verified access only"],
+    "Unknown starting times": ["Show separately unless required", "Hide unknown hours"],
     "Must have": [
       "Within total trip budget",
       "Verified accessibility",

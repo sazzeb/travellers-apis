@@ -20,6 +20,7 @@ import mwparserfromhell
 from travel.core.settings import settings
 from travel.search.geography import gazetteer, normalize
 from .places import Place
+from .booking import booking_stays
 
 KINDS = {
     "sleep": "stay",
@@ -185,7 +186,8 @@ def guides(path):
     parents, listings = {}, defaultdict(list)
     for title, text in guide_pages(path):
         parent = re.search(r"\{\{\s*ispartof\s*\|\s*([^}|\n]+)", text, re.I)
-        parents[title] = parent[1].strip() if parent else title.rpartition("/")[0]
+        # MediaWiki accepts underscores as spaces in article links and breadcrumb titles.
+        parents[title] = parent[1].replace("_", " ").strip() if parent else title.rpartition("/")[0]
         listings[title].extend(listing_fields(text))
     countries = {normalize(c["name"]): code for code, c in gazetteer()[1].items()}
     countries.update(
@@ -195,6 +197,7 @@ def guides(path):
             "south korea": "KR",
             "czech republic": "CZ",
             "republic of ireland": "IE",
+            "netherlands": "NL",
         }
     )
     for title, records in listings.items():
@@ -281,12 +284,18 @@ def main():
         help="Fetch and verify the latest complete English release",
     )
     parser.add_argument("--supplier", type=Path)
+    parser.add_argument("--booking-details", type=Path, nargs="+", help="Demand 3.2 details response files")
+    parser.add_argument("--booking-catalog", type=Path, help="Local city, facility and property type labels")
     args = parser.parse_args()
+    if bool(args.booking_details) != bool(args.booking_catalog):
+        parser.error("Provide both --booking-details and --booking-catalog")
     if args.download:
         download(args.dump)
 
     def records():
         yield from guides(args.dump)
+        if args.booking_details:
+            yield from booking_stays(args.booking_details, args.booking_catalog)
         if args.supplier:
             with args.supplier.open() as stream:
                 for line in stream:

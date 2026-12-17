@@ -1,5 +1,4 @@
 -r requirements.txt
-ijson>=3.3,<4
 osmium>=4,<5
 xarray>=2024.10
 h5netcdf>=1.4,<2

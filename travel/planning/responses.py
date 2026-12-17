@@ -21,6 +21,7 @@ class Visit(Transfer):
     hours_status: str
     end_time_estimated: bool
     needs_confirmation: list[str]
+    estimated_party_price_usd: float | None = None
 
 
 class Return(Transfer):
@@ -41,7 +42,40 @@ class Day(Outing):
     status: str
 
 
+class TripFit(BaseModel):
+    requested_interests: list[str]
+    matched_interests: list[str]
+    unmatched_interests: list[str]
+    scheduled_stops: int
+    scheduled_events: int
+    event_requested: bool
+    missing_stay_fields: list[str]
+    lodging_quote_matched: bool
+    map_url: str
+    stay_search_url: str
+
+
+class SelectedUpgrade(BaseModel):
+    place_id: str
+    name: str
+    category: str
+    extra_usd: float
+    benefit: int
+
+
+class Experience(BaseModel):
+    score: float
+    components: dict[str, float]
+    upgrades: list[SelectedUpgrade]
+    unpriced_stops: int
+    upgrade_targets_usd: dict[str, float]
+    spending_usd: dict[str, float | None]
+    matched_filters: dict[str, dict[str, list[str]]]
+
+
 class StayIdea(TripIdea):
+    experience: Experience
+    fit: TripFit
     accommodation: Place
     lodging_price_basis: str
     itinerary: list[Day]

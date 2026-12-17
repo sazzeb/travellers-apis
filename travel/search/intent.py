@@ -2,13 +2,14 @@
 import calendar
 import re
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 from functools import lru_cache
 
 import geonamescache
 from pydantic import BaseModel, ConfigDict, Field
 
 from .geography import find_city, gazetteer, normalize
+from .airports import airports, departure_city
 from travel.planning.builder import Builder
 
 NUMBERS = dict(zip("one two three four five six seven eight nine ten eleven twelve".split(), range(1, 13)))
@@ -18,6 +19,8 @@ INTERESTS = {
     "markets": r"markets?", "walkable": r"walkable|walking neighborhoods?",
     "hiking": r"hiking|hike|trails?", "quiet": r"quiet|peaceful|tranquil",
     "music": r"concerts?|live music", "nightlife": r"nightlife",
+    "comedy": r"comedy", "festival": r"festivals?", "sports": r"sports?",
+    "theatre": r"theat(?:er|re)", "event": r"events?",
     "kayaking": r"kayak(?:ing)?|paddling", "pool": r"pool",
     "step_free": r"step[- ]free|wheelchair|accessible (?:room|hotel)",
     "short_walks": r"short distances|limited mobility", "museums": r"museums?",
@@ -36,7 +39,11 @@ class Constraints(BaseModel):
     nights: int = Field(default=2, ge=0, le=60)
     month: int | None = Field(default=None, ge=1, le=12)
     year: int | None = Field(default=None, ge=2000, le=2100)
-    mode: Literal["fly", "drive", "unspecified"] = "unspecified"
+    mode: Literal["fly", "drive", "cruise", "train", "bus", "ferry", "multimodal", "unspecified"] = "unspecified"
+    round_trip_transport_per_person_usd: float | None = Field(default=None, gt=0, le=1e6,
+        description="Traveler-supplied return fare, e.g. cruise including port fees or rail ticket")
+    transport_extras_usd: float = Field(default=0, ge=0, le=1e7,
+        description="Whole party, both ways: transfers, baggage, parking, tolls or rental costs not already included")
     origins: list[Origin] = Field(default_factory=list, max_length=10)
     countries: list[str] = Field(default_factory=list, max_length=250)
     us_states: list[str] = Field(default_factory=list, max_length=51)
@@ -44,6 +51,7 @@ class Constraints(BaseModel):
     drive_hours: float | None = Field(default=None, gt=0, le=48)
     total_budget_usd: float | None = Field(default=None, gt=0, le=1e8)
     per_person_budget_usd: float | None = Field(default=None, gt=0, le=1e7)
+    reserve_percent: float = Field(default=0, ge=0, lt=100, description="Keep this percentage of the effective budget unallocated.")
     hotel_cap_usd: float | None = Field(default=None, gt=0, le=1e5)
     domestic_flight_usd: float = Field(default=350, gt=0, le=1e5)
     international_flight_usd: float = Field(default=900, gt=0, le=1e5)
@@ -55,7 +63,7 @@ class Constraints(BaseModel):
     rooms: int | None = Field(default=None, ge=1, le=100)
     interests: list[str] = Field(default_factory=list, max_length=30)
     excluded_interests: list[str] = Field(default_factory=list, max_length=30)
-    child_ages: list[int] = Field(default_factory=list)
+    child_ages: list[Annotated[int, Field(ge=0, le=17)]] = Field(default_factory=list, max_length=99)
     mornings_only: bool = False
     beach_day: bool = False
     rainy_day: bool = False
@@ -64,8 +72,10 @@ class Constraints(BaseModel):
     def consistent(self):
         if self.origins and sum(o.travelers for o in self.origins) != self.travelers:
             raise ValueError("Origin group sizes must sum to travelers")
-        if any(not find_city(o.city) for o in self.origins):
-            raise ValueError("Unknown departure city; use a city name, or City, ST in the US")
+        if not self.origins:
+            raise ValueError("Departure from is required. Set builder.departure_from, constraints.origins, or include 'from Dallas' in the query.")
+        if any(not departure_city(o.city) for o in self.origins):
+            raise ValueError("Unknown departure. Use a city name, City, ST or a scheduled airport code such as DFW.")
         if self.drive_hours and (self.mode != "drive" or not self.origins):
             raise ValueError("A drive-time limit requires driving mode and a departure city")
         if any(c not in gazetteer()[1] for c in self.countries):
@@ -147,15 +157,23 @@ def interpret(request):
         parsed["travelers"] = parsed.get("travelers", 0) + len(ages)
     if re.search(r"\ba grandparent\b", q):
         parsed["travelers"] = parsed.get("travelers", 0) + 1
-    if re.search(r"\b(driv\w*|road trip)\b", q):
+    if re.search(r"\b(cruise|cruising)\b", q):
+        parsed["mode"] = "cruise"
+    elif re.search(r"\b(driv\w*|road trip|by car|by vehicle)\b", q):
         parsed["mode"] = "drive"
     elif re.search(r"\b(fly\w*|flights?)\b", q):
         parsed["mode"] = "fly"
     origins = []
-    for m in re.finditer(r"(?:(\d+)\s+(?:of us\s+)?(?:are\s+)?(?:flying\s+)?)?(?:from|drive of)\s+", q):
-        city = city_prefix(q[m.end():])
-        if city and not any(o.city == city.market for o in origins):
-            origins.append(Origin(city=city.market, travelers=int(m[1] or parsed.get("travelers", 1))))
+    for m in re.finditer(r"(?:(\d+)\s+(?:of us\s+)?(?:are\s+)?(?:flying\s+)?)?\b(?:from|drive of|departing(?: from)?|lives? in)(?:\s*:\s*|\s+)", q):
+        tail = q[m.end():].split(";", 1)[0].strip()
+        code = re.match(r"([a-z]{3})\b", tail)
+        # Android sends semicolon-separated labels; honor the complete city/state.
+        city = find_city(tail) or city_prefix(tail)
+        location = city.market if city else None
+        if not city and code and code[1] not in {"the", "our", "any", "all", "one"} and code[1].upper() in airports():
+            location = code[1].upper()
+        if location and not any(o.city == location for o in origins):
+            origins.append(Origin(city=location, travelers=int(m[1] or parsed.get("travelers", 1))))
     parsed["origins"] = origins
     if origins and "travelers" not in parsed:
         parsed["travelers"] = sum(o.travelers for o in origins)
@@ -184,9 +202,15 @@ def interpret(request):
         parsed["budget_scope"] = "transport_and_stay"
     if request.constraints:
         parsed.update(request.constraints.model_dump(exclude_unset=True))
+        if request.constraints.origins and "travelers" not in request.constraints.model_fields_set and not origins and "travelers" not in parsed:
+            parsed["travelers"] = sum(group.travelers for group in request.constraints.origins)
     if request.builder:
         parsed.update(request.builder.overrides())
-        if len(origins) == 1 and not (request.constraints and "origins" in request.constraints.model_fields_set):
+        if request.builder.departure_from:
+            if request.constraints and request.constraints.origins:
+                raise ValueError("Use either builder.departure_from or constraints.origins, not both")
+            parsed["origins"] = [Origin(city=request.builder.departure_from, travelers=parsed.get("travelers", 1))]
+        elif len(origins) == 1 and not (request.constraints and "origins" in request.constraints.model_fields_set):
             parsed["origins"] = [Origin(city=origins[0].city, travelers=parsed.get("travelers", 1))]
     if not (request.builder and request.builder.start_date):
         iso_dates = [date.fromisoformat(v) for v in re.findall(r"\b20\d\d-\d\d-\d\d\b", q)]
@@ -194,8 +218,29 @@ def interpret(request):
             parsed.update(month=iso_dates[0].month, year=iso_dates[0].year)
         if len(iso_dates)==2 and not (request.builder and request.builder.days):
             parsed["nights"] = (iso_dates[1]-iso_dates[0]).days
+    if request.builder and request.builder.total_budget_usd is not None:
+        controls = request.builder.labels("BUDGET_CURRENCY")
+        amount = request.builder.total_budget_usd
+        nights = parsed.get("nights", 2)
+        if "No cap" in controls:
+            parsed.pop("total_budget_usd", None)
+        elif "Per person" in controls:
+            parsed["total_budget_usd"] = amount * parsed.get("travelers", 1)
+        elif "Per day" in controls:
+            parsed["total_budget_usd"] = amount * (nights + 1)
+        elif "Per night" in controls:
+            if not nights:
+                raise ValueError("Use a daily or total budget for a day trip")
+            parsed["total_budget_usd"] = amount * nights
+        if request.constraints and request.constraints.total_budget_usd:
+            cap = request.constraints.total_budget_usd
+            parsed["total_budget_usd"] = min(cap, parsed.get("total_budget_usd", cap))
     if not q.strip() and not (request.builder or request.constraints):
         raise ValueError("Provide a query, builder or constraints")
+    if "mode" not in parsed and parsed.get("origins"):
+        groups = [Origin.model_validate(group) for group in parsed["origins"]]
+        if all(group.city.upper() in airports() for group in groups):
+            parsed["mode"] = "fly"
     if parsed.get("month") and not parsed.get("year"):
         parsed["year"] = date.today().year + (parsed["month"] < date.today().month)
     count = re.search(r"\b(?:compare|show|suggest|recommend|top)\s+(\d+)\s+(?:destinations?|places?|options?|cities|trips?|getaways?|recommendations?)\b", q)
