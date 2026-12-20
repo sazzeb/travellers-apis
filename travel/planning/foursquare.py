@@ -184,7 +184,9 @@ def _merge(original, fsq):
     }
     for field in ("photos", "reviews", "tags"):
         updates[field] = list(dict.fromkeys(getattr(original, field) + getattr(fsq, field)))
-    updates["details"] = {**original.details, "foursquare": {**fsq.details, "source": fsq.source}}
+    updates["details"] = {**original.details, "foursquare": {
+        **fsq.details, "source": fsq.source, "website": fsq.website,
+    }}
     updates["attribution"] = original.attribution + "; Foursquare"
     return original.model_copy(update=updates)
 

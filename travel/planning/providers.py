@@ -1,6 +1,6 @@
 """Bounded, read-only place and event enrichment. No traveler identities are sent."""
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import date, datetime, timedelta
 from functools import lru_cache
 import sqlite3
@@ -175,8 +175,8 @@ enrichment_pool = ThreadPoolExecutor(
 )
 
 
-def shortlist_enrichment(stays, first, nights, wants_events, live, radius):
-    """Deduplicate Ticketmaster city queries after local ranking."""
+def start_event_lookups(stays, first, nights, wants_events, live):
+    """Start one lookup per shortlisted city while independent providers run."""
     events = {}
     hour = int(time() // 3600)
     for stay in stays:
@@ -185,6 +185,16 @@ def shortlist_enrichment(stays, first, nights, wants_events, live, radius):
             events[city] = enrichment_pool.submit(
                 trip_events, *city, first, first + timedelta(days=nights), hour, live
             )
+    return events
+
+
+def shortlist_enrichment(stays, first, nights, wants_events, live, radius, *, events=None):
+    if events is None:
+        events = start_event_lookups(stays, first, nights, wants_events, live)
+    # One wait budget per search, not per city. Drop queued work on timeout.
+    _, pending = wait(events.values(), timeout=8)
+    for future in pending:
+        future.cancel()
     notes, result = set(), {}
     for stay in stays:
         data = []
@@ -192,7 +202,10 @@ def shortlist_enrichment(stays, first, nights, wants_events, live, radius):
         if wants_events:
             status = "offline snapshot unavailable" if first else "requires exact dates"
         future = events.get((stay.city, stay.country))
-        if future is not None:
+        if future in pending:
+            notes.add("Ticketmaster lookup timed out; some events may be missing.")
+            status = "unavailable"
+        elif future is not None:
             try:
                 records, origin = future.result()
                 matches = nearby_matches(stay, records, radius)

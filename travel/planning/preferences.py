@@ -60,6 +60,12 @@ ALIASES = {
     "vineyards": "vineyard",
     "morning activities": "morning",
     "step free room": "accessible room",
+    "step free main entrance": "step free entrance",
+    "no step entrance": "step free entrance",
+    "stufenloser eingang": "step free entrance",
+    "entree sans marche": "step free entrance",
+    "entrada sin escalones": "step free entrance",
+    "ingresso senza gradini": "step free entrance",
     "step free access": "step free",
     "wifi": "wi fi",
     "accessible lodging": "accessible room",
@@ -158,20 +164,32 @@ class Preferences:
             for label in labels if canonical(label) not in self.excluded
         }
 
+    @cached_property
+    def priorities_by_tag(self):
+        index = {}
+        for item in self.priorities:
+            index.setdefault(item[2], []).append(item)
+        return index
+
+    @cached_property
+    def activity_priorities(self):
+        return {t for g, _, t in self.priorities if g in GROUPS}
+
     def matches(self, place, tags):
         hits = set()
-        for group, section, tag in self.priorities:
-            if tag not in tags or (group in KINDS and place.kind not in KINDS[group]):
-                continue
-            if group == "EVENTS_NIGHTLIFE" and place.kind != "event" and tag != "nightlife":
-                continue
-            if group == "TRANSPORTATION" and section != "Getting around":
-                continue
-            hits.add((group, section, tag))
+        for tag in tags:
+            for group, section, _ in self.priorities_by_tag.get(tag, ()):
+                if group in KINDS and place.kind not in KINDS[group]:
+                    continue
+                if group == "EVENTS_NIGHTLIFE" and place.kind != "event" and tag != "nightlife":
+                    continue
+                if group == "TRANSPORTATION" and section != "Getting around":
+                    continue
+                hits.add((group, section, tag))
         return hits
 
     def interests_at(self, place, tags):
-        selected = {t for g, _, t in self.priorities if g in GROUPS}
+        selected = self.activity_priorities
         scoped = {t for g, _, t in self.matches(place, tags) if g in GROUPS}
         hits = (tags & self.themes) - (selected - scoped)
         return hits if place.kind == "event" else hits - self.dated_interests
@@ -256,9 +274,9 @@ class Preferences:
         )
         if re.search(r"\b(?:need|must|required)\b", request.query, re.I):
             required.update(amenities)
-        strict = "Hide for strict filters" in b.labels(
-            "SEARCH_RULES"
-        ) or "Verified details only" in b.labels("ACCESSIBILITY")
+        # Accessibility evidence is scoped to the requested access features,
+        # not to unrelated missing prices, room details or attraction hours.
+        strict = "Hide for strict filters" in b.labels("SEARCH_RULES")
         excluded = {canonical(v) for v in trip.excluded_interests + b.labels("SEARCH_RULES", "Exclude")}
         dated = {canonical(v) for v in b.labels("EVENTS_NIGHTLIFE", "Event type")} & EVENT_TYPES
         if re.search(r"\bconcerts?\b", request.query, re.I):

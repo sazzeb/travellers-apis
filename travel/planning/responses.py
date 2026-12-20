@@ -1,5 +1,5 @@
 from datetime import date
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from travel.search.responses import Outing, SearchResult, TripIdea
 from .builder import Builder
 from .places import Place
@@ -12,6 +12,12 @@ class Transfer(BaseModel):
     estimated_miles: float
 
 
+class PriceTag(BaseModel):
+    label: str
+    basis: str
+    source: str | None = None
+
+
 class Visit(Transfer):
     start: str
     end: str
@@ -22,6 +28,8 @@ class Visit(Transfer):
     end_time_estimated: bool
     needs_confirmation: list[str]
     estimated_party_price_usd: float | None = None
+    price_tag: PriceTag | None = None
+    activity_lookup: str | None = None
 
 
 class Return(Transfer):
@@ -32,9 +40,36 @@ class HotelBreak(Return):
     rest_until: str
 
 
+class ActivityIdea(BaseModel):
+    place: Place
+    estimated_party_price_usd: float | None = None
+    price_tag: PriceTag | None = None
+    activity_lookup: str | None = None
+
+
+class MealIdea(ActivityIdea):
+    label: str
+    start: str
+    end: str
+    hours_status: str
+
+
+class MealContact(BaseModel):
+    name: str
+    url: str
+    check: list[str]
+
+
 class Day(Outing):
     date: date | None
     stops: list[Visit]
+    activity_count: int = Field(ge=0, le=4)
+    activity_ideas: list[ActivityIdea] = Field(default_factory=list)
+    meal_suggestions: list[MealIdea] = Field(default_factory=list)
+    meal_searches: list[str] = Field(default_factory=list)
+    meal_contacts: dict[str, MealContact] = Field(default_factory=dict)
+    arrival: str | None = None
+    arrival_suggestion: Visit | None = None
     hotel_breaks: list[HotelBreak]
     return_to_stay: Return | None
     checkin: str | None
@@ -47,6 +82,7 @@ class TripFit(BaseModel):
     matched_interests: list[str]
     unmatched_interests: list[str]
     scheduled_stops: int
+    scheduled_activities: int
     scheduled_events: int
     event_requested: bool
     missing_stay_fields: list[str]
@@ -84,5 +120,7 @@ class StayIdea(TripIdea):
 
 
 class DetailedResult(SearchResult):
+    no_match_reason: str | None = None
     builder: Builder
     recommendations: list[StayIdea]
+    alternatives: list[StayIdea] = Field(default_factory=list)

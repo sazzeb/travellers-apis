@@ -22,6 +22,7 @@ def trip_fit(stay, visits, prefs, quoted, evidence):
         "matched_interests": sorted(matched),
         "unmatched_interests": sorted(requested - matched),
         "scheduled_stops": len(visits),
+        "scheduled_activities": sum(p.kind not in {"eat", "drink"} for p in visits),
         "scheduled_events": sum(p.kind == "event" for p in visits),
         "event_requested": prefs.wants_events,
         "missing_stay_fields": missing,
@@ -34,6 +35,35 @@ def trip_fit(stay, visits, prefs, quoted, evidence):
     }
 
 
+def exact_match(plan, nights):
+    """Require evidence from the final itinerary, not just nearby candidates."""
+    fit, costs = plan["fit"], plan["costs"]
+    days = plan["itinerary"]
+    return (
+        not plan["unconfirmed_preferences"]
+        and not plan["preference_review"]
+        and not fit["unmatched_interests"]
+        and not fit["missing_stay_fields"]
+        and (not nights or fit["lodging_quote_matched"])
+        and (not fit["event_requested"] or fit["scheduled_events"] > 0)
+        and costs["total"] is not None
+        and (costs["budget_limit_usd"] is None or costs["budget_status"] == "within_estimated_budget")
+        and len(days) == nights + 1
+        and all(day["stops"] for day in days)
+    )
+
+
+def reviewable(plan, nights, *, stay_only=False):
+    stay = plan["accommodation"]
+    return (
+        bool(stay.name.strip() and stay.city.strip() and stay.source)
+        and (stay_only or plan["fit"]["scheduled_stops"] > 0)
+        and len(plan["itinerary"]) == nights + 1
+        and not plan["costs"]["over_by"]
+        and plan["costs"]["budget_status"] != "over_estimated_budget"
+    )
+
+
 def plan_rank(plan):
     fit, costs = plan["fit"], plan["costs"]
     return (
@@ -43,6 +73,9 @@ def plan_rank(plan):
         fit["event_requested"] and fit["scheduled_events"] > 0,
         len(plan["experience"]["matched_filters"]),
         len(fit["matched_interests"]),
+        fit["lodging_quote_matched"],
+        -len(fit["missing_stay_fields"]),
+        bool(plan["accommodation"].photos),
         sum(len(values) for sections in plan["experience"]["matched_filters"].values()
             for values in sections.values()),
         -len(plan["unconfirmed_preferences"]),

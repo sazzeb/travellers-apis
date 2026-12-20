@@ -112,6 +112,21 @@ def test_guides_resolve_dutch_country_and_mediawiki_region_titles(monkeypatch):
     }
 
 
+def test_ticketed_show_can_cross_adjacent_selected_windows_not_gaps(post_search):
+    start = datetime(2027, 6, 2, 16, 30)
+    records = [place("Stay"), place("Concert", "event", event_start=start,
+        event_end=start + timedelta(hours=2), event_category="music",
+        details={"priceRanges": [{"min": 15, "max": 25, "currency": "EUR"}]})]
+    windows = ["Afternoon · 12–17", "Evening · 17–21"]
+    builder = {"countries": ["FR"], "start_date": START.isoformat(), "days": 3,
+               "selections": {"ACTIVITY_TIMES": {"Suggested windows": windows},
+                              "EVENTS_NIGHTLIFE": {"Practical filters": ["Ticketed"]}}}
+    day = post_search(records, builder)[0]["itinerary"][1]
+    assert [s["place"]["id"] for s in day["stops"]] == ["Concert"]
+    windows[1] = "Late night · 21–02"
+    assert not post_search(records, builder)[0]["itinerary"][1]["stops"]
+
+
 def test_one_to_two_hours_adjusts_shopping_but_does_not_shorten_events(post_search):
     start = datetime.combine(START + timedelta(days=1), datetime.min.time()).replace(hour=18)
     records = [
@@ -135,14 +150,14 @@ def post_search(tmp_path, monkeypatch):
     monkeypatch.setattr(service, "signals_for", lambda bases, trip: ({}, "fixture"))
     client = TestClient(app)
 
-    def post(records, builder, **extras):
+    def post(records, builder, full_response=False, **extras):
         build(tmp_path / "places.sqlite", records)
         response = client.post(
             "/api/v1/trips/search",
             json={"builder": {"departure_from": "Dallas, TX", **builder}, "live_data": False, **extras},
         )
         assert response.status_code == 200, response.text
-        return response.json()["recommendations"]
+        return response.json() if full_response else response.json()["recommendations"]
 
     return post
 
@@ -892,3 +907,26 @@ def test_web_form_required_access_and_schedule(post_search):
     assert [len(day["stops"]) for day in idea["itinerary"]] == [0, 1, 0, 0]
     stop, = idea["itinerary"][1]["stops"]
     assert stop["place"]["id"] == "trail" and "12:00" <= stop["start"] <= "17:00"
+
+
+def test_exact_search_rejects_incomplete_preview(post_search):
+    records = [place("Incomplete hotel"), place("Local market", "buy", tags=["markets"])]
+    builder = {"countries": ["FR"], "days": 2, "exact_matches_only": True}
+    assert post_search(records, builder) == []
+
+
+def test_exact_search_returns_detailed_supported_match(post_search):
+    records = [
+        place("Complete hotel", rating_out_of_five=4.5, booking_url="https://example.org/stay",
+              photos=["https://example.org/a.jpg", "https://example.org/b.jpg"],
+              description="Central hotel", amenities=["Wifi"], room_types=["Queen"], reviews=["Great"]),
+        place("Local market", "buy", tags=["markets"], lat=45.01, hours="Daily 09:00–18:00"),
+    ]
+    builder = {"countries": ["FR"], "days": 1, "exact_matches_only": True,
+               "require_complete_stay": True,
+               "selections": {"SHOPPING": {"Store or market": ["Local markets"]},
+                              "TRANSPORTATION": {"Getting to the destination": ["Flight"]}}}
+    idea, = post_search(records, builder)
+    assert idea["accommodation"]["name"] == "Complete hotel"
+    assert idea["itinerary"][0]["stops"][0]["place"]["name"] == "Local market"
+    assert not idea["preference_review"]

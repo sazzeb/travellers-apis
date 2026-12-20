@@ -5,6 +5,8 @@ import re
 from fastapi import APIRouter, HTTPException
 from pydantic import ValidationError
 from travel.planning import service as detailed_planning
+from travel.planning.activity_prices import activity_updates
+from travel.planning.hotel_sites import cached_room_updates
 
 from .budget import estimate
 from .flights import attach_round_trips
@@ -155,4 +157,6 @@ def search(request: SearchRequest):
 
 
 router.add_api_route("/search/options", detailed_planning.options, methods=["GET"])
+router.add_api_route("/search/activities", activity_updates, methods=["POST"])
+router.add_api_route("/search/rooms", cached_room_updates, methods=["POST"])
 router.add_api_route("/search", detailed_planning.search, methods=["POST"])

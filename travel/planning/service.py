@@ -1,4 +1,4 @@
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import timedelta
 from functools import lru_cache
 import sqlite3
@@ -16,7 +16,9 @@ from travel.search.intent import SearchRequest, interpret
 from travel.search.release_signals import cell, signals_for
 from .anchors import compare, diversified, in_scope
 from .builder import filter_options, recover_form_choices
-from .fit import plan_rank, trip_fit
+from .fit import exact_match, plan_rank, reviewable, trip_fit
+from .stay_details import enrich_photos, guide_room_notes
+from .hotel_sites import enrich_shortlist, has_contact, with_cached_sites, with_room_options
 from .experience import optimize, score_experience, themes
 from .foursquare import enrich_stay, local_places, merge_nearby
 from .inventory import (
@@ -30,9 +32,10 @@ from .inventory import (
 )
 from .preferences import GROUPS, Preferences, canonical, start_date
 from .places import Place
-from .providers import check_scheduled_tickets, nearby_matches, shortlist_enrichment
+from .providers import check_scheduled_tickets, nearby_matches, shortlist_enrichment, start_event_lookups
 from .responses import DetailedResult
-from .scheduler import itinerary
+from .scheduler import itinerary, suggest_meals
+from .activity_prices import enrich_prices
 
 
 def options():
@@ -147,6 +150,11 @@ def render_plan(anchor, places, trip, prefs, first, weather, local, event_status
     )
     reviewed = {}
     applied = set(evidence)
+    transport = prefs.builder.labels("TRANSPORTATION", "Getting to the destination")
+    if (transport and costs["routes"] and trip.mode == prefs.builder.overrides()["mode"]
+            and all(route["mode"] == trip.mode and route["group_round_trip_usd"] is not None
+                    for route in costs["routes"])):
+        applied.add(canonical(transport[0]))
     if "stay_type" in evidence:
         applied.add(evidence["stay_type"])
     for group, section in (
@@ -189,7 +197,7 @@ def render_plan(anchor, places, trip, prefs, first, weather, local, event_status
         "latitude": s.lat,
         "longitude": s.lon,
         "country": s.country,
-        "accommodation": s,
+        "accommodation": with_room_options(guide_room_notes(s)),
         "lodging_price_basis": anchor.price_basis,
         "itinerary": days,
         "costs": costs,
@@ -240,13 +248,26 @@ def spaced(items, limit, miles, get_stay):
 
 
 def search(request: SearchRequest) -> DetailedResult:
+    return _plan(request)
+
+
+def _plan(request: SearchRequest, *, audit_limit: int | None = None, audit_stays=None):
+    """Only the local audit may widen the shortlist; never expand live provider calls."""
+    if audit_limit is not None and (request.live_data or not 100 <= audit_limit <= 1000):
+        raise ValueError("Audit requires offline planning and 100–1000 results")
     try:
         request = recover_form_choices(request)
         trip, limit = interpret(request)
+        if audit_limit is not None:
+            limit = audit_limit
         prefs = Preferences.from_request(request, trip)
         first = start_date(request, trip)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
+    allow_review = (
+        prefs.builder.exact_matches_only and prefs.builder.include_alternatives
+        and not prefs.strict
+    )
     _, fares, year, prices, _ = catalog()
     countries = trip.countries or (
         []
@@ -262,6 +283,10 @@ def search(request: SearchRequest) -> DetailedResult:
     )
     with inventory(index) as db:
         candidates = [s for s in stays(db, countries) if in_scope(s, trip, prefs)]
+        if audit_limit is not None and audit_stays is not None:
+            candidates = [audit_stays[s.id] for s in candidates if s.id in audit_stays]
+        elif prefs.builder.include_alternatives and audit_limit is None:
+            candidates = with_cached_sites(candidates)
         tags = nearby_interests(
             candidates, area_tags(index, index.stat().st_mtime_ns), prefs.discovery_tags
         )
@@ -281,8 +306,9 @@ def search(request: SearchRequest) -> DetailedResult:
         strict_budget = "within total trip budget" in prefs.required
         premium = bool(request.live_data and settings.foursquare_places_api_key
                        and settings.foursquare_places_profile == "premium")
+        rejected = Counter()
         eligible = (compare(s, trip, prefs, first, fares, prices, tags, reprice and strict_budget,
-                            defer_rating=premium)
+                            defer_rating=premium, rejected=rejected)
                     for s in candidates)
         # Only look up a bounded shortlist, never the entire lodging inventory.
         fare_limit = limit * 2 if reprice and strict_budget else limit
@@ -293,6 +319,30 @@ def search(request: SearchRequest) -> DetailedResult:
         check_ratings = premium and (prefs.rating is not None or prefs.builder.require_complete_stay)
         # A nearby alternative can still qualify if the first hotel's rating is too low.
         pool = [a for a in eligible if a]
+        if (request.live_data and prefs.builder.include_alternatives and not pool
+                and candidates and rejected["step_free"] == len(candidates)):
+            # Missing evidence used to prevent a website check altogether.
+            # Inspect at most one normal shortlist. Only a full second pass
+            # with positive evidence can admit one of these stays.
+            probes = [
+                s for s in candidates if not s.details.get("website_status") and has_contact(s)
+                and (not prefs.stay_types or not s.stay_type or canonical(s.stay_type) in prefs.stay_types
+                     or ("hotel" in prefs.stay_types and s.stay_type == "boutique hotel"))
+            ]
+            probes.sort(key=lambda s: (
+                bool({"accessible room", "step free", "wheelchair accessible route"}
+                     & {canonical(a) for a in s.amenities}),
+                len(tags.get(s.id, set()) & prefs.discovery_tags),
+                bool(s.website),
+            ), reverse=True)
+            checked = enrich_shortlist(probes[:min(10, limit)], live=True)
+            for stay in checked:
+                if "step free entrance" in {canonical(a) for a in stay.amenities}:
+                    rejected["step_free"] -= 1
+                    hit = compare(stay, trip, prefs, first, fares, prices, tags, reprice and strict_budget,
+                                  defer_rating=premium, rejected=rejected)
+                    if hit:
+                        pool.append(hit)
         selected = diversified(
             pool,
             local_limit * 2 if check_ratings else local_limit,
@@ -331,18 +381,45 @@ def search(request: SearchRequest) -> DetailedResult:
             plan = render_plan(anchor, neighborhoods[anchor.stay.id], trip, prefs,
                                first, None, {}, "not requested")
             previews[anchor.stay.id] = plan["itinerary"]
+            if allow_review:
+                # Don't exhaust the live lookup limit on hotels with no feasible
+                # stops when another shortlisted stay already has a day plan.
+                return (reviewable(plan, trip.nights), plan_rank(plan))
             return plan_rank(plan)
         selected = spaced(sorted(selected, key=local_rank, reverse=True), fare_limit,
                           prefs.builder.minimum_spacing_miles, lambda a: a.stay)
+        # Overlap venue discovery with independent stay and transport checks.
+        enrich_prices([{"itinerary": previews[a.stay.id]} for a in selected[:limit]], True, seconds=0)
+    if request.live_data and prefs.builder.include_alternatives:
+        refreshed = []
+        for anchor, stay in zip(selected, enrich_shortlist([a.stay for a in selected], live=True)):
+            # Recheck exclusions and minimum ratings with the new evidence.
+            if stay is not anchor.stay:
+                anchor = compare(stay, trip, prefs, first, fares, prices, tags, reprice and strict_budget)
+            if anchor:
+                refreshed.append(anchor)
+        selected = refreshed
     attach_round_trips([(a.base, a.costs) for a in selected], request, trip, first)
     # A known total above the spendable ceiling is not a viable recommendation.
     # Retain incomplete estimates as flagged fallbacks unless the user requires certainty.
     over_budget = [a for a in selected if a.costs["over_by"] and a.costs["compared_amount"] is not None]
     selected = [a for a in selected if not a.costs["over_by"] or a.costs["compared_amount"] is None]
+    # A missing route price can make a supplied budget unverifiable too.
+    # Keep unknown totals for review only, never a known overrun.
     if strict_budget:
-        selected = [a for a in selected if a.costs["budget_status"] == "within_estimated_budget"]
+        selected = [
+            a for a in selected
+            if a.costs["budget_status"] == "within_estimated_budget"
+            or (allow_review and a.costs["budget_status"] == "unknown" and not a.costs["over_by"])
+        ]
         if request.live_data:
             selected = selected[:limit]
+    events = start_event_lookups(
+        [a.stay for a in selected], first, trip.nights, prefs.wants_events, request.live_data
+    )
+    if request.live_data and prefs.builder.include_alternatives:
+        for anchor, stay in zip(selected, enrich_photos([a.stay for a in selected])):
+            anchor.stay = stay
     bases = [a.base for a in selected]
     weather = typical_weather(bases, trip.month) if request.live_data and bases else {}
     local, status = signals_for(bases, trip) if bases else ({}, "not queried")
@@ -365,6 +442,7 @@ def search(request: SearchRequest) -> DetailedResult:
         prefs.wants_events,
         request.live_data,
         NEIGHBORHOOD_KM,
+        events=events,
     )
     if nearby is None:
         notes.append("Foursquare enrichment unavailable.")
@@ -384,14 +462,78 @@ def search(request: SearchRequest) -> DetailedResult:
                 weather.get(s.id),
                 local.get(cell(a.base), {}),
                 event_status,
-                days=None if additions or reprice else previews.get(s.id),
+                days=None if additions or reprice or any(
+                    r.get("flight_offer") for r in a.costs["routes"]
+                ) else previews.get(s.id),
             )
         )
+    if prefs.builder.additional_preferences:
+        notes.append("Unverified selections: " + ", ".join(prefs.builder.additional_preferences))
+    alternatives = []
+    if prefs.builder.exact_matches_only:
+        candidates_for_review = result
+        result = [
+            plan for plan in result
+            if not prefs.builder.additional_preferences
+            and (not strict_budget or plan["costs"]["budget_status"] == "within_estimated_budget")
+            and exact_match(plan, trip.nights)
+        ]
+        if not result:
+            notes.append("No shortlisted itinerary confirmed all selections and required details.")
+            if allow_review:
+                eligible_plans = [p for p in candidates_for_review if reviewable(p, trip.nights)]
+                if not eligible_plans:
+                    # A genuine sourced stay is still useful when no nearby stop
+                    # fits. Preserve the requested dates and leave free days empty.
+                    eligible_plans = [
+                        p for p in candidates_for_review
+                        if reviewable(p, trip.nights, stay_only=True)
+                    ]
+                    if eligible_plans:
+                        notes.append("Showing stays only. No activities could be scheduled with these filters.")
+                alternatives = spaced(sorted(eligible_plans, key=plan_rank, reverse=True), limit,
+                                      prefs.builder.minimum_spacing_miles, lambda p: p["accommodation"])
+                if strict_budget and any(p["costs"]["budget_status"] == "unknown" for p in alternatives):
+                    notes.append(
+                        "Transport costs are incomplete. Budget compliance is unverified."
+                        if budgeted else "No budget amount supplied. Budget compliance is unverified."
+                    )
     result = spaced(sorted(result, key=plan_rank, reverse=True), limit,
                     prefs.builder.minimum_spacing_miles, lambda plan: plan["accommodation"])
     if request.live_data and settings.ticketmaster_inventory_api_key:
-        check_scheduled_tickets(result, notes)
-    if len(result) < limit:
+        check_scheduled_tickets(result or alternatives, notes)
+    for plan in result or alternatives:
+        suggest_meals(plan, neighborhoods[plan["id"]], trip, prefs)
+    enrich_prices(result or alternatives, request.live_data)
+    no_match_reason = None
+    if not result and not alternatives:
+        if not candidates:
+            no_match_reason = "No stays were listed for this destination. Try a nearby city or country."
+        elif rejected["step_free"] == len(candidates):
+            no_match_reason = (
+                "No stay we checked confirmed a step-free entrance. Your accessibility requirement "
+                "is still applied. Try a nearby destination or confirm access directly with a property."
+            )
+        elif prefs.strict and strict_budget:
+            no_match_reason = (
+                "Strict filters require a verified total trip price. The available costs include "
+                "estimates. Choose “Show as needs review” to see alternatives separately."
+            )
+        elif prefs.strict:
+            no_match_reason = (
+                "No itinerary confirmed every required detail. To see unverified alternatives "
+                "separately, choose “Show as needs review” in Search rules."
+            )
+        elif (not pool and rejected["budget"]) or over_budget:
+            no_match_reason = (
+                "The budget ruled out stays for this trip. Try fewer nights, different dates "
+                "or a higher budget. Estimates are not booking prices."
+            )
+        elif "verified access only" in prefs.selected.get("SEARCH_RULES", set()) or (
+            "Verified details only" in prefs.builder.labels("ACCESSIBILITY")
+        ):
+            no_match_reason = "No stay met all filters with verified access details. Try a nearby destination."
+    if len(result or alternatives) < limit:
         if prefs.builder.require_complete_stay:
             notes.append("Complete stays require a guest rating, a booking link and multiple photos. Missing fields were not invented.")
         notes.append(
@@ -402,6 +544,8 @@ def search(request: SearchRequest) -> DetailedResult:
         "builder": prefs.builder,
         "requested_limit": limit,
         "recommendations": result,
+        "alternatives": alternatives,
+        "no_match_reason": no_match_reason,
         "notes": notes,
         "model": {
             "fare_reference_year": year,

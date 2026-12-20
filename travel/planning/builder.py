@@ -88,6 +88,14 @@ class Builder(BaseModel):
         description="Local minutes from midnight; end may extend into next day",
     )
     selections: dict[str, dict[str, list[str]]] = Field(default_factory=dict)
+    exact_matches_only: bool = False
+    include_alternatives: bool = Field(
+        default=False, description="Return reviewable plans separately when no exact plan qualifies."
+    )
+    additional_preferences: dict[str, list[str]] = Field(
+        default_factory=dict, max_length=100,
+        description="Unmapped form selections that cannot be confirmed by the planner.",
+    )
 
     @model_validator(mode="after")
     def validate_choices(self):

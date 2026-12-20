@@ -215,14 +215,38 @@ def guides(path):
             region = parents.get(region, "")
 
 
-def build(path, records):
+def merge_supplier_details(listing: Place, supplier: Place) -> Place:
+    """An authorized supplier can extend an existing property by its exact inventory ID."""
+    if (listing.kind != "stay" or supplier.kind != "stay" or listing.id != supplier.id
+            or listing.country != supplier.country
+            or normalize(listing.name) != normalize(supplier.name)
+            or abs(listing.lat - supplier.lat) > 0.001 or abs(listing.lon - supplier.lon) > 0.001):
+        raise ValueError(f"Conflicting supplier identity for {listing.id}")
+    values = supplier.model_dump(exclude_unset=True, exclude_none=True)
+    for key in ("photos", "reviews", "amenities", "room_types"):
+        values[key] = list(dict.fromkeys([*getattr(supplier, key), *getattr(listing, key)]))
+    values["details"] = {**listing.details, **supplier.details, "listing_source": listing.source}
+    values["attribution"] = listing.attribution + "; " + supplier.attribution
+    return Place.model_validate(listing.model_dump() | values)
+
+
+def build(path, records, *, supplements=()):
     path.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=path.parent) as tmp:
         dest = Path(tmp) / "places.sqlite"
         with sqlite3.connect(dest) as conn:
             conn.execute("""CREATE TABLE place(id TEXT PRIMARY KEY, kind TEXT, country TEXT, city TEXT,
                           lat REAL, lon REAL, payload TEXT NOT NULL)""")
-            for p in records:
+            def combined():
+                yield from records
+                for supplier in supplements:
+                    previous = conn.execute("SELECT payload FROM place WHERE id=?", (supplier.id,)).fetchone()
+                    if previous and supplier.kind == "stay":
+                        yield merge_supplier_details(Place.model_validate_json(previous[0]), supplier)
+                    else:
+                        yield supplier
+
+            for p in combined():
                 conn.execute(
                     "INSERT OR REPLACE INTO place VALUES (?,?,?,?,?,?,?)",
                     (
@@ -296,12 +320,13 @@ def main():
         yield from guides(args.dump)
         if args.booking_details:
             yield from booking_stays(args.booking_details, args.booking_catalog)
+    def supplements():
         if args.supplier:
             with args.supplier.open() as stream:
                 for line in stream:
                     yield Place.model_validate_json(line)
 
-    print(build(settings.search_data_dir / "places.sqlite", records()))
+    print(build(settings.search_data_dir / "places.sqlite", records(), supplements=supplements()))
 
 
 if __name__ == "__main__":

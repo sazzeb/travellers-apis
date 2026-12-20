@@ -65,7 +65,8 @@ def in_scope(stay, trip, prefs):
         return False
     if trip.destination:
         name, _, qualifier = trip.destination.partition(",")
-        if normalize(name) != normalize(stay.city.split(" (")[0]):
+        city = stay.city.split(" (")[0]
+        if normalize(name) not in {normalize(city), normalize(city.split("/")[0])}:
             return False
         qualifier = qualifier.strip().upper()
         if qualifier and qualifier != stay.country and qualifier not in states:
@@ -90,7 +91,7 @@ def as_base(stay):
 
 
 def compare(stay, trip, prefs, first, fares, prices, local_themes, defer_transport_budget=False,
-            *, defer_rating=False):
+            *, defer_rating=False, rejected=None):
     base = as_base(stay)
     if not trip.destination and any(
         distance(o.latitude, o.longitude, stay.lat, stay.lon) < 5
@@ -100,6 +101,8 @@ def compare(stay, trip, prefs, first, fares, prices, local_themes, defer_transpo
     matched, unknown = {}, set()
     actual = {canonical(a) for a in stay.amenities}
     if "step free entrance" in prefs.required and "step free entrance" not in actual:
+        if rejected is not None:
+            rejected["step_free"] += 1
         return None
     description = normalize(stay.description or "")
     for amenity, pattern in {
@@ -144,7 +147,8 @@ def compare(stay, trip, prefs, first, fares, prices, local_themes, defer_transpo
             matched[amenity] = "Supplier-listed lodging amenity"
         else:
             unknown.add(amenity)
-    if "verified access only" in prefs.selected.get("SEARCH_RULES", set()) and (
+    if ("verified access only" in prefs.selected.get("SEARCH_RULES", set())
+        or "Verified details only" in prefs.builder.labels("ACCESSIBILITY")) and (
         unknown & prefs.selected.get("ACCESSIBILITY", set())
     ):
         return None
@@ -190,6 +194,8 @@ def compare(stay, trip, prefs, first, fares, prices, local_themes, defer_transpo
         return None
     if "within total trip budget" in prefs.required:
         if costs["over_by"] and not defer_transport_budget:
+            if rejected is not None:
+                rejected["budget"] += 1
             return None
         # The rest of the trip still uses allowances, even with a lodging quote.
         unknown.add("verified total trip price")
@@ -212,6 +218,13 @@ def compare(stay, trip, prefs, first, fares, prices, local_themes, defer_transpo
         -len(unknown),
         fit,
     )
+    # Surface documented stays for review, without overriding the budget or
+    # displacing a stronger match on required amenities.
+    if prefs.builder.include_alternatives:
+        quality = sum((bool(stay.photos), bool(stay.description), bool(stay.address),
+                       bool(stay.website or stay.booking_url), bool(stay.room_types),
+                       bool(stay.reviews), stay.rating_out_of_five is not None, use_quote))
+        priority = (*priority[:-1], fit + min(2, quality / 3), quality)
     score = (
         priority,
         len(matched),

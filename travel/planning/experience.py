@@ -31,6 +31,13 @@ def visit_price(place, travelers):
 
 def themes(place):
     tags = {place.kind, *(canonical(x) for x in (*place.tags, *place.amenities))}
+    if place.kind in {"eat", "drink"}:
+        # Use explicit supplier categories, not restaurant names or reviews.
+        for label in ("vegan", "vegetarian", "halal", "kosher", "gluten free"):
+            if {label + " restaurant", label + " cafe"} & tags:
+                tags.add(label)
+        if "vegan" in tags:
+            tags.add("vegetarian")
     if "farmers market" in tags:
         tags.add("markets")
     if "botanical gardens" in tags:
@@ -50,7 +57,12 @@ def themes(place):
         price = visit_price(place, 1)
         if price == 0:
             tags.add("free admission")
-        elif price is not None:
+        elif price is not None or any(
+            isinstance(row, dict) and isinstance(row.get("min"), (float, int))
+            and row["min"] > 0 and row.get("currency")
+            for row in (place.details.get("priceRanges") or [])
+        ):
+            # A foreign-currency ticket is still ticketed. Do not bill it as USD.
             tags.add("ticketed")
     return tags
 
