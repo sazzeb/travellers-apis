@@ -12,6 +12,34 @@ URL = "https://hotel.example/"
 STAY = place("International Hotel", website=URL)
 
 
+def test_us_room_prices_are_scoped_and_exclude_credits_and_illustrations():
+    html = """
+        <img src="/hotel-sketch-exterior?fmt=png"><img src="/real-exterior.jpg">
+        <article><h3>Double Room</h3><span class="price">From $175.50 per night</span></article>
+        <article><h3>Grand Suite</h3><p>$50 daily food and beverage credit and nightly turndown</p></article>
+        <table><tr><th>Room</th><th>Price per night</th></tr>
+        <tr><td>Single Room</td><td>$99</td></tr></table>
+    """
+    hotel = STAY.model_copy(update={"country": "US"})
+    page = parse_page(html, URL, hotel)
+    rooms = {r["name"]: r.get("rate") for r in page["rooms"]}
+    assert rooms["Double Room"] == {
+        "currency": "USD", "amount": 175.50, "from_price": True, "per_night": True,
+    }
+    assert rooms["Single Room"]["amount"] == 99
+    assert not rooms.get("Grand Suite")
+    assert page["photos"] == [URL + "real-exterior.jpg"]
+    assert not any(r.get("rate") for r in parse_page(html, URL, STAY)["rooms"])
+    assert rate("$120–180", "$120–180 / night", country="US") is None
+    assert rate("$40", "$40 daily credit", country="US") is None
+    assert rate("$99", "$99 CAD", country="US") is None
+    assert not rate("$150", "$150 per night")
+    assert rate("$124", "Starting at $124", country="US")["from_price"]
+    assert hotel_sites.clean_rooms({"rooms": [
+        {"name": "Room details"}, {"name": "Executive Suite"}
+    ]})["rooms"] == [{"name": "Executive Suite"}]
+
+
 @pytest.mark.parametrize("expiry", ["invalid", "2020-02-29", "2026-02-31"])
 def test_unusable_specification_dates_do_not_publish_a_price(expiry):
     from travel.planning.hotel_html import room_offer
@@ -529,6 +557,10 @@ def test_slow_tariff_keeps_verified_preview_and_completes_once(monkeypatch, tmp_
     task.result(timeout=3)
     assert calls == [STAY.id]
     assert hotel_sites.cached_room_updates([STAY.id])[STAY.id][0]["rate"]["amount"] == 135
+    details = hotel_sites.cached_room_updates([STAY.id], include_details=True)[STAY.id]
+    assert details["rooms"][0]["rate"]["amount"] == 135
+    assert details["website_status"] == "inspected" and details["official_site"]["sources"]
+    assert "quote" not in details
 
 
 def test_step_free_requires_positive_entrance_evidence():

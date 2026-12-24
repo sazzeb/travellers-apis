@@ -18,7 +18,9 @@ from .anchors import compare, diversified, in_scope
 from .builder import filter_options, recover_form_choices
 from .fit import exact_match, plan_rank, reviewable, trip_fit
 from .stay_details import enrich_photos, guide_room_notes
-from .hotel_sites import enrich_shortlist, has_contact, with_cached_sites, with_room_options
+from .hotel_sites import (
+    enrich_shortlist, has_contact, listed_url, stay_evidence, with_cached_sites, with_room_options,
+)
 from .experience import optimize, score_experience, themes
 from .foursquare import enrich_stay, local_places, merge_nearby
 from .inventory import (
@@ -251,7 +253,8 @@ def search(request: SearchRequest) -> DetailedResult:
     return _plan(request)
 
 
-def _plan(request: SearchRequest, *, audit_limit: int | None = None, audit_stays=None):
+def _plan(request: SearchRequest, *, audit_limit: int | None = None, audit_stays=None,
+          selected_stay: Place | None = None):
     """Only the local audit may widen the shortlist; never expand live provider calls."""
     if audit_limit is not None and (request.live_data or not 100 <= audit_limit <= 1000):
         raise ValueError("Audit requires offline planning and 100–1000 results")
@@ -271,7 +274,7 @@ def _plan(request: SearchRequest, *, audit_limit: int | None = None, audit_stays
     _, fares, year, prices, _ = catalog()
     countries = trip.countries or (
         []
-        if trip.destination or prefs.builder.regions
+        if trip.destination or prefs.builder.regions or prefs.builder.cities
         else sorted({departure_city(g.city).country for g in trip.origins})
     )
     index = settings.search_data_dir / "places.sqlite"
@@ -282,7 +285,21 @@ def _plan(request: SearchRequest, *, audit_limit: int | None = None, audit_stays
         else ([], {})
     )
     with inventory(index) as db:
-        candidates = [s for s in stays(db, countries) if in_scope(s, trip, prefs)]
+        candidates = []
+        omitted_no_url = 0
+        inventory_stays = [selected_stay] if selected_stay else stays(db, countries)
+        for stay in inventory_stays:
+            if selected_stay and countries and stay.country not in countries:
+                continue
+            if not in_scope(stay, trip, prefs):
+                continue
+            url = listed_url(stay)
+            if not url:
+                omitted_no_url += 1
+                continue
+            if url != stay.website and url != stay.booking_url:
+                stay = stay.model_copy(update={"website": url})
+            candidates.append(stay)
         if audit_limit is not None and audit_stays is not None:
             candidates = [audit_stays[s.id] for s in candidates if s.id in audit_stays]
         elif prefs.builder.include_alternatives and audit_limit is None:
@@ -310,12 +327,16 @@ def _plan(request: SearchRequest, *, audit_limit: int | None = None, audit_stays
         eligible = (compare(s, trip, prefs, first, fares, prices, tags, reprice and strict_budget,
                             defer_rating=premium, rejected=rejected)
                     for s in candidates)
-        # Only look up a bounded shortlist, never the entire lodging inventory.
+        # Inspect a bounded reserve before applying final spacing. A failed
+        # domain should not rule out a neighboring hotel with useful evidence.
+        inspect_sites = request.live_data and prefs.builder.include_alternatives
         fare_limit = limit * 2 if reprice and strict_budget else limit
         # Check extra local options only. Never expand the live provider shortlist.
         budgeted = bool(trip.total_budget_usd or trip.per_person_budget_usd)
         local_limit = max(fare_limit, limit * 2 if prefs.discovery_tags or budgeted else limit,
                           8 if budgeted else 0)
+        if inspect_sites:
+            local_limit = max(local_limit, limit * 2)
         check_ratings = premium and (prefs.rating is not None or prefs.builder.require_complete_stay)
         # A nearby alternative can still qualify if the first hotel's rating is too low.
         pool = [a for a in eligible if a]
@@ -348,6 +369,12 @@ def _plan(request: SearchRequest, *, audit_limit: int | None = None, audit_stays
             local_limit * 2 if check_ratings else local_limit,
             0 if check_ratings else prefs.builder.minimum_spacing_miles,
         )
+        if inspect_sites and len(selected) < local_limit:
+            # Keep the geographic sample; nearby properties can stand in for
+            # a failed site, but can never bypass final minimum spacing.
+            picked = {a.stay.id for a in selected}
+            reserves = [a for a in pool if a.stay.id not in picked]
+            selected.extend(diversified(reserves, local_limit - len(selected), 0))
         if budgeted:
             # Include the best individual contenders as well as the geographic sample.
             # This is entirely local and does not multiply external requests.
@@ -386,19 +413,44 @@ def _plan(request: SearchRequest, *, audit_limit: int | None = None, audit_stays
                 # stops when another shortlisted stay already has a day plan.
                 return (reviewable(plan, trip.nights), plan_rank(plan))
             return plan_rank(plan)
-        selected = spaced(sorted(selected, key=local_rank, reverse=True), fare_limit,
-                          prefs.builder.minimum_spacing_miles, lambda a: a.stay)
+        ordered = sorted(selected, key=local_rank, reverse=True)
+        selected = spaced(ordered, fare_limit, prefs.builder.minimum_spacing_miles, lambda a: a.stay)
+        if inspect_sites:
+            picked = {a.stay.id for a in selected}
+            reserves = [a for a in ordered if a.stay.id not in picked]
+            selected.extend(reserves[:max(0, 2 * limit - len(selected))])
         # Overlap venue discovery with independent stay and transport checks.
         enrich_prices([{"itinerary": previews[a.stay.id]} for a in selected[:limit]], True, seconds=0)
-    if request.live_data and prefs.builder.include_alternatives:
+    if inspect_sites:
         refreshed = []
-        for anchor, stay in zip(selected, enrich_shortlist([a.stay for a in selected], live=True)):
+        evidence = {}
+        inspected = enrich_shortlist([a.stay for a in selected], live=True)
+        for anchor, stay in zip(selected, enrich_photos(inspected)):
             # Recheck exclusions and minimum ratings with the new evidence.
             if stay is not anchor.stay:
                 anchor = compare(stay, trip, prefs, first, fares, prices, tags, reprice and strict_budget)
-            if anchor:
+            status = stay.details.get("website_status")
+            if status == "unverified_property":
+                continue
+            # A pending task is not evidence. Its results will still be cached
+            # for the next search even if this website never finishes in time.
+            if anchor and (any(facts := stay_evidence(anchor.stay)) or selected_stay):
+                evidence[stay.id] = facts
                 refreshed.append(anchor)
-        selected = refreshed
+        # Preserve the original fit order within each evidence tier. Check the
+        # same geographic limits again after replacing inaccessible properties.
+        def evidence_rank(anchor):
+            # Do not promote a nicer photo above budget, required preferences,
+            # a matching supplier quote or the ability to schedule a visit.
+            days = previews.get(anchor.stay.id)
+            scheduled = days is None or any(day["stops"] for day in days)
+            return (anchor.score[0][:4], bool(anchor.stay.quote), scheduled,
+                    evidence[anchor.stay.id])
+
+        selected = spaced(
+            sorted(refreshed, key=evidence_rank, reverse=True),
+            fare_limit, prefs.builder.minimum_spacing_miles, lambda a: a.stay,
+        )
     attach_round_trips([(a.base, a.costs) for a in selected], request, trip, first)
     # A known total above the spendable ceiling is not a viable recommendation.
     # Retain incomplete estimates as flagged fallbacks unless the user requires certainty.
@@ -417,9 +469,6 @@ def _plan(request: SearchRequest, *, audit_limit: int | None = None, audit_stays
     events = start_event_lookups(
         [a.stay for a in selected], first, trip.nights, prefs.wants_events, request.live_data
     )
-    if request.live_data and prefs.builder.include_alternatives:
-        for anchor, stay in zip(selected, enrich_photos([a.stay for a in selected])):
-            anchor.stay = stay
     bases = [a.base for a in selected]
     weather = typical_weather(bases, trip.month) if request.live_data and bases else {}
     local, status = signals_for(bases, trip) if bases else ({}, "not queried")
@@ -507,8 +556,12 @@ def _plan(request: SearchRequest, *, audit_limit: int | None = None, audit_stays
     enrich_prices(result or alternatives, request.live_data)
     no_match_reason = None
     if not result and not alternatives:
-        if not candidates:
+        if not candidates and omitted_no_url:
+            no_match_reason = "No stays here listed a usable property or booking URL. Try a nearby destination."
+        elif not candidates:
             no_match_reason = "No stays were listed for this destination. Try a nearby city or country."
+        elif inspect_sites and pool and not refreshed:
+            no_match_reason = "No shortlisted stay had usable property details. Try again later or choose a nearby destination."
         elif rejected["step_free"] == len(candidates):
             no_match_reason = (
                 "No stay we checked confirmed a step-free entrance. Your accessibility requirement "

@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from travel.core.settings import settings
-from .hotel_html import key, parse_page, rate
+from .hotel_html import DECOR, key, parse_page, rate
 from .hotel_http import Site, absolute, domain
 from .inventory import inventory
 from .places import Place
@@ -41,6 +41,8 @@ def clean_rooms(data):
         rooms = []
         for item in data["rooms"]:
             room = dict(item)
+            if key(room["name"]) in {"room details", "room information", "room features"}:
+                continue
             card_image = room.pop("card_image", None)
             if counts[room.get("image")] > 1 and card_image != room.get("image"):
                 room.pop("image", None)
@@ -295,9 +297,36 @@ def provider_site(stay):
     return provider.get("website") if isinstance(provider, dict) else None
 
 
+def listed_url(stay):
+    """Require an actual property/booking URL, never a guide citation or guessed host."""
+    for value in (stay.website, provider_site(stay), stay.booking_url):
+        if isinstance(value, str) and value.startswith(("http://", "https://")):
+            if re.search(r"\s", value) or not absolute(value, value):
+                continue
+            # Preserve the inventory spelling so background and foreground
+            # lookups share the same cache key, including a missing final "/".
+            return value
+    return None
+
+
+def stay_evidence(stay):
+    """Prefer usable property evidence over a bare link, never a budget estimate."""
+    rooms = room_options(stay)
+    priced = any(r.get("rate") for r in rooms)
+    return (
+        bool(stay.photos),
+        priced,
+        bool(stay.published_price),
+        bool(rooms or stay.room_types),
+        bool(stay.amenities),
+        stay.rating_out_of_five is not None,
+        bool(stay.quote or stay.reviews or stay.details.get("official_site", {}).get("services")),
+    )
+
+
 def has_contact(stay):
     return bool(
-        stay.website
+        stay.website or stay.booking_url
         or provider_site(stay)
         or contact_site(stay)
         or re.fullmatch(r"wv:Q[1-9]\d*", stay.id)
@@ -311,7 +340,7 @@ def crawl(stay, seconds=25, *, progress=None):
     blocked = set()
     issues = []
     data = None
-    contacts = [stay.website, provider_site(stay), contact_site(stay)]
+    contacts = [stay.website, provider_site(stay), stay.booking_url, contact_site(stay)]
     # Look up a Wikidata official URL only when a direct contact is insufficient.
     for i in range(len(contacts) + 1):
         remaining = end - monotonic()
@@ -517,16 +546,17 @@ def crawl_site(stay, url, seconds, *, alternate, progress=None):
         client.client.close()
 
 
-def cache_path(stay):
+def cache_path(stay, *, legacy=False):
     identity = json.dumps(
         [
-            "hotel-html-v6",
+            "hotel-html-v6" if legacy else "hotel-html-v9",
             stay.id,
             stay.name,
             stay.country,
             stay.city,
             stay.address,
-            stay.website,
+            stay.website if legacy else stay.website or provider_site(stay),
+            *([] if legacy else [stay.booking_url]),
             contact_site(stay),
             provider_site(stay),
         ]
@@ -556,7 +586,13 @@ def cached(stay):
             and time() - entry["snapshot_timestamp"] >= 30 * 86400
         ):
             return None
-        lifetime = 86400 if entry.get("sources") and not entry.get("cached_at") else 300
+        if entry.get("sources") and not entry.get("cached_at"):
+            # Partial inspections can recover sooner than complete galleries.
+            lifetime = 86400 if entry.get("photos") and any(
+                r.get("rate") for r in entry.get("rooms", [])
+            ) else 3600
+        else:
+            lifetime = 300
         if 0 <= time() - entry["timestamp"] < lifetime:
             return entry
     return None
@@ -565,7 +601,15 @@ def cached(stay):
 def previous_snapshot(stay, issues):
     """Keep stable evidence through temporary outages; never renew its original age."""
     previous = read_entry(stay)
-    if not previous or not previous.get("sources"):
+    if not previous and stay.website and not stay.booking_url:
+        # Preserve earlier stable photos during a parser upgrade, never old rates.
+        try:
+            previous = json.loads(cache_path(stay, legacy=True).read_bytes())
+        except (OSError, ValueError, TypeError):
+            previous = None
+    if not isinstance(previous, dict) or not previous.get("sources") or not previous.get("checked_at"):
+        return None
+    if not isinstance(previous.get("timestamp"), (float, int)):
         return None
     original = previous.get("snapshot_timestamp", previous["timestamp"])
     if not 0 <= time() - original < 30 * 86400:
@@ -660,7 +704,9 @@ def merge(stay, data):
             {
                 **stay.model_dump(),
                 "details": details,
-                "photos": unique(stay.photos + data["photos"]),
+                "photos": unique(stay.photos + [
+                    photo for photo in data["photos"] if not DECOR.search(urlsplit(photo).path)
+                ]),
                 "amenities": unique(stay.amenities + data["amenities"]),
                 "room_types": unique(
                     stay.room_types + [r["name"] for r in data["rooms"]]
@@ -729,7 +775,7 @@ def room_options(stay):
         unit = ("from " if terms.get("from_price") else "") + (
             "per night" if terms.get("per_night") else str(terms.get("unit") or "")
         )
-        parsed = rate(value, unit + " " + str(value), terms.get("currency"))
+        parsed = rate(value, unit + " " + str(value), terms.get("currency"), country=stay.country)
 
         def resource(value):
             base = reference or value
@@ -785,7 +831,7 @@ def with_room_options(stay):
     )
 
 
-def cached_room_updates(ids: list[str]):
+def cached_room_updates(ids: list[str], include_details: bool = False):
     """Update older saved results using server-owned inventory, without crawling on demand."""
     result = {}
     with inventory() as db:
@@ -801,9 +847,24 @@ def cached_room_updates(ids: list[str]):
                 if active and not active[0].done():
                     continue
             data = cached(stay)
-            if data and data.get("cached_at"):
+            if data and data.get("cached_at") and not include_details:
                 continue
-            if options := room_options(merge(stay, data)):
+            enriched = merge(stay, data)
+            options = room_options(enriched)
+            if include_details and (data or options):
+                # Only publish property facts. A background check must never
+                # replace a trip quote, recalculate costs or change the ranking.
+                result[identifier] = {
+                    "rooms": options,
+                    "photos": enriched.photos,
+                    "amenities": enriched.amenities,
+                    "room_types": enriched.room_types,
+                    "booking_url": enriched.booking_url,
+                    "rating_out_of_five": enriched.rating_out_of_five,
+                    "official_site": enriched.details.get("official_site"),
+                    "website_status": enriched.details.get("website_status"),
+                }
+            elif options:
                 result[identifier] = options
     return result
 
@@ -858,7 +919,7 @@ def inspect_one(stay, deadline, snapshot):
     # Serialize requests to the same host, but never conflate two hotel paths.
     lock = _host_locks[
         hash(
-            domain(stay.website or provider_site(stay) or contact_site(stay) or stay.id)
+            domain(stay.website or provider_site(stay) or stay.booking_url or contact_site(stay) or stay.id)
         )
         % len(_host_locks)
     ]
@@ -871,13 +932,15 @@ def inspect_one(stay, deadline, snapshot):
         lock.release()
 
 
-def enrich_shortlist(stays, live):
+def enrich_shortlist(stays, live, *, limit=20):
     """Bound the whole batch wait, the queue and concurrent traffic per domain."""
     records = {}
     work = {}
     started = monotonic()
     snapshots = {}
-    for stay in stays[:10]:
+    # Normal searches include up to ten reserves; nearby searches can show
+    # thirty properties. Both share the same queue and batch deadline.
+    for stay in stays[:min(limit, 30)]:
         if not has_contact(stay) or stay.details.get("website_status") in (
             "cached",
             "inspected",

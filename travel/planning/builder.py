@@ -1,9 +1,11 @@
 """Wire format for Browse continents + the Android SearchDraft filter sections."""
 
 from datetime import date
-from functools import lru_cache
+from functools import cached_property, lru_cache
 import json
+import re
 from pathlib import Path
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -63,6 +65,9 @@ class Builder(BaseModel):
         default_factory=list, max_length=30, description="State/region names"
     )
     city: str | None = Field(default=None, max_length=120)
+    cities: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(
+        default_factory=list, description="Any of these cities within the selected country and region"
+    )
     departure_from: str | None = Field(default=None, min_length=1, max_length=100,
                                        description="Departure city or scheduled-airport IATA code, e.g. DFW. Required unless supplied by query or constraints.origins.")
     start_date: date | None = None
@@ -97,8 +102,14 @@ class Builder(BaseModel):
         description="Unmapped form selections that cannot be confirmed by the planner.",
     )
 
+    @cached_property
+    def city_names(self):
+        return frozenset(normalize(name) for name in self.cities)
+
     @model_validator(mode="after")
     def validate_choices(self):
+        if self.city and self.cities:
+            raise ValueError("Use either city or cities, not both")
         for field in ("Apply to", "Budget limit", "Currency"):
             if len(set(self.labels("BUDGET_CURRENCY", field))) > 1:
                 raise ValueError(f"Choose one option for {field}")
@@ -136,6 +147,10 @@ class Builder(BaseModel):
             if group not in filter_options():
                 raise ValueError(f"Unknown filter group: {group}")
             for section, labels in sections.items():
+                if group == "ACTIVITY_TIMES" and section in {"Earliest start", "Latest start"}:
+                    # The account time picker accepts any local minute, not just shortcuts.
+                    # Both bounds have already been validated by start_bound above.
+                    continue
                 if section not in filter_options()[group] or set(labels) - set(
                     filter_options()[group][section]
                 ):
@@ -153,7 +168,12 @@ class Builder(BaseModel):
 
     def start_bound(self, section, default):
         choices = self.labels("ACTIVITY_TIMES", section)
-        return int(choices[0].split(":")[0]) * 60 if choices else default
+        if not choices:
+            return default
+        if len(choices) != 1 or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", choices[0]):
+            raise ValueError(f"Use one HH:MM value for {section}")
+        hour, minute = choices[0].split(":")
+        return int(hour) * 60 + int(minute)
 
     def labels(self, group, section=None):
         sections = self.selections.get(group, {})
@@ -179,7 +199,7 @@ class Builder(BaseModel):
                 destination=self.city,
                 us_states=[],
             )
-        if self.city:
+        if self.city or self.cities:
             values["destination"] = self.city
         if (
             self.adults

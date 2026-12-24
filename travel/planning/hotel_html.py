@@ -38,6 +38,7 @@ AMENITY = re.compile(
 DECOR = re.compile(
     r"(?:logo|favicon|icon|flag|sprite|loader|pixel|marker|avatar|badge|sponsor|award|placeholder|"
     r"tracking|tripadvisor|facebook|instagram|payment|blank\.|/intro[-.]|poster[-.]|bg-view-demo|\.svg|\.gif|\.ico|"
+    r"(?:^|[/_.-])(?:sketch|illustration|floorplan|floor-plan)(?:[/_.-]|$)|"
     r"translate\.|translation|/sep\.|footer_sep|under-construction|/popup-|/shutterstock_|/widget|/default-avatar|/social-share|/teilen-vorschau)",
     re.I,
 )
@@ -45,7 +46,7 @@ NIGHT = re.compile(
     r"\b(?:night|nacht|notte|nuit|noite|noche|gece|nightly|NIU|Übernachtung)\b|一泊|每晚",
     re.I,
 )
-CURRENCY = r"EUR|USD|GBP|CHF|CAD|AUD|JPY|NZD|PLN|CZK|HUF|DKK|SEK|NOK|INR|THB|ZAR|BRL|MXN|KRW|IDR|MYR|VND|€|£|US\$"
+CURRENCY = r"EUR|USD|GBP|CHF|CAD|AUD|JPY|NZD|PLN|CZK|HUF|DKK|SEK|NOK|INR|THB|ZAR|BRL|MXN|KRW|IDR|MYR|VND|€|£|US\$|\$"
 MONEY = re.compile(
     rf"(?<!\w)(?:({CURRENCY})\s*(\d[\d.,\u00a0]*)|"
     rf"(\d[\d.,\u00a0]*)\s*({CURRENCY}))(?!\w)",
@@ -64,6 +65,8 @@ NOT_ROOM = re.compile(
     re.I,
 )
 NON_ROOM_RATE = re.compile(
+    r"\b(?:credit|voucher|cashback|savings?|discount|resort fee|parking fee|gift card|"
+    r"food and beverage|turndown|upgrade fee|off your stay)\b|"
     r"\b(?:dep[oó]sito|fianza|caution|kaution|deposit|supplemento?|supplément|"
     r"suplemento|package|paquete|forfait|arrangement|per stay|per person|pro person|par personne|por persona)\b"
     r"|/(?:ud|unit)\b",
@@ -148,7 +151,7 @@ def amount(value):
     return number if 0 < number <= 1_000_000 else None
 
 
-def rate(value, unit="", currency=None):
+def rate(value, unit="", currency=None, *, country=None):
     value = str(value or "")
     if currency is None:
         matches = list(MONEY.finditer(value))
@@ -159,6 +162,14 @@ def rate(value, unit="", currency=None):
     if not isinstance(currency, str):
         return None
     currency = currency.upper()
+    if currency == "$":
+        # Never interpret every dollar sign as USD. Reject ambiguous ranges
+        # and conflicting currency labels, even within a single room card.
+        if country != "US" or re.search(
+            r"\b(?:CAD|AUD|NZD|MXN|EUR|GBP)\b|\d\s*[-–—]\s*\d", unit, re.I
+        ):
+            return None
+        currency = "USD"
     code = {"€": "EUR", "£": "GBP", "US$": "USD"}.get(currency, currency)
     price = amount(value)
     if not price or not re.fullmatch("[A-Z]{3}", code):
@@ -175,7 +186,7 @@ def rate(value, unit="", currency=None):
         "per_night": bool(NIGHT.search(unit)),
         "from_price": bool(
             re.search(
-                r"\b(?:from|a partire|desde|ab|[aà] partir|lowPrice)\b", unit, re.I
+                r"\b(?:from|starting at|starts? at|as low as|a partire|desde|ab|[aà] partir|lowPrice)\b", unit, re.I
             )
         ),
     }
@@ -185,7 +196,7 @@ def values(value):
     return value if isinstance(value, list) else [value] if value else []
 
 
-def room_offer(offer):
+def room_offer(offer, *, country=None):
     """Only an explicitly room-scoped price, never a package or a dated quote."""
     if not isinstance(offer, dict):
         return None
@@ -222,7 +233,8 @@ def room_offer(offer):
     if price is None:
         price = spec.get("lowPrice") or spec.get("minPrice")
         unit += " lowPrice"
-    return rate(price, unit, spec.get("priceCurrency") or offer.get("priceCurrency"))
+    return rate(price, unit, spec.get("priceCurrency") or offer.get("priceCurrency"),
+                country=country)
 
 
 def room_search(card, url):
@@ -253,7 +265,7 @@ def room_search(card, url):
     return links.pop() if len(links) == 1 else None
 
 
-def card_rate(card, context):
+def card_rate(card, context, country=None):
     """A machine-readable amount and its currency must belong to the same card."""
     amounts = card.select('[itemprop="price"],[data-price],[data-room-price]')
     if card.has_attr("data-price") or card.has_attr("data-room-price"):
@@ -282,6 +294,7 @@ def card_rate(card, context):
         + " "
         + clean((unit.get("content") or text(unit)) if unit else node.get("data-unit")),
         currency,
+        country=country,
     )
 
 
@@ -497,7 +510,7 @@ def structured(soup, url, stay, result):
                         offer = {**offer, "priceSpecification": [
                             resolve(spec) for spec in values(offer["priceSpecification"])
                         ]}
-                    if parsed := room_offer(offer):
+                    if parsed := room_offer(offer, country=stay.country):
                         priced.append(
                             {
                                 **room,
@@ -828,7 +841,7 @@ def parse_page(data, url, stay, *, home=False, alternate=False):
         header = text(header_row)
         # Do not pick a season, a meal plan or a price range on behalf of a guest.
         context = text(row) + " " + header
-        price = rate(text(row), context)
+        price = rate(text(row), context, country=stay.country)
         # Accept a bare amount only under a single, explicitly denominated
         # nightly column. Never pick one of several seasons or occupancies.
         if not price and len(cells) == 2 and header_row is not row:
@@ -836,7 +849,7 @@ def parse_page(data, url, stay, *, home=False, alternate=False):
             if len(columns) == 2 and NIGHT.search(text(columns[1])):
                 currencies = re.findall(rf"(?<!\w)(?:{CURRENCY})(?!\w)", text(columns[1]), re.I)
                 if len(currencies) == 1 and not NOT_ROOM.search(label):
-                    price = rate(text(cells[1]), context, currencies[0])
+                    price = rate(text(cells[1]), context, currencies[0], country=stay.country)
         if price and NIGHT.search(context) and not MONEY.search(header):
             result["rooms"].append({"name": label, "source": url, "rate": price})
     # Some templates publish the room categories only as a list of detail links.
@@ -1057,13 +1070,21 @@ def parse_page(data, url, stay, *, home=False, alternate=False):
         unit = text(card).replace(name, "", 1)
         if not price:
             context = unit
+        # A dollar amount in promotional prose isn't a nightly rate. Only
+        # accept a labeled price, a rate phrase or a standalone price line.
+        if not price and "$" in context and not re.search(
+            r"(?:\b(?:from|rates?|starting at)\s*:?\s*\$|\$\s*[\d,.]+\s*(?:/|per\s+)(?:night|nt)\b)",
+            context, re.I,
+        ) and not MONEY.fullmatch(context.strip()):
+            context = ""
         parsed = (
-            rate(context, unit + " " + (clean(price.get("title")) if price else ""))
+            rate(context, unit + " " + (clean(price.get("title")) if price else ""),
+                 country=stay.country)
             if len(prices) <= 1
             else None
         )
         if not parsed and len(prices) <= 1 and not MONEY.search(unit):
-            parsed = card_rate(card, unit)
+            parsed = card_rate(card, unit, stay.country)
         if generic_heading and not (
             name.casefold() == "suites" and parsed and link and len(desc) >= 20
             and len([h for h in card.select(HEADING) if not MONEY.search(text(h))]) == 1

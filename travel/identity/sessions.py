@@ -1,3 +1,4 @@
+from datetime import timedelta
 import hashlib
 import json
 import secrets
@@ -50,22 +51,36 @@ def consume_challenge(db, purpose, token):
     return payload
 
 
+SESSION_LIFETIME = timedelta(hours=24)
+IDLE_LIMIT = timedelta(minutes=30)
+RECENT_LOGIN = timedelta(minutes=10)
+
+
 def issue_session(db, user_id):
     token = secrets.token_urlsafe(48)
-    db.execute(text("DELETE FROM traveler_session WHERE expires_at<=now()"))
-    db.execute(text("""INSERT INTO traveler_session VALUES
-        (:key,:uid,now()+interval '24 hours')"""), {"key": digest(token), "uid": user_id})
+    db.execute(text("DELETE FROM traveler_session WHERE expires_at<=now() OR last_seen_at<=now()-:idle"),
+               {"idle": IDLE_LIMIT})
+    db.execute(text("""INSERT INTO traveler_session (digest, traveler_id, expires_at) VALUES
+        (:key,:uid,now()+:lifetime)"""), {"key": digest(token), "uid": user_id, "lifetime": SESSION_LIFETIME})
     db.commit()
-    return {"access_token": token, "token_type": "bearer", "expires_in": 86400}
+    return {"access_token": token, "token_type": "bearer", "expires_in": int(SESSION_LIFETIME.total_seconds())}
 
 
 def current(db: DatabaseSession, credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]):
-    key = digest(credentials.credentials) if credentials else b""
-    user = db.execute(text("""SELECT t.id,t.email,t.display_name,s.digest FROM traveler t
-        JOIN traveler_session s ON s.traveler_id=t.id WHERE s.digest=:key AND s.expires_at>now()"""),
-        {"key": key}).mappings().first()
+    if not credentials or len(credentials.credentials) != 64:
+        raise HTTPException(401, "Traveler session required", headers={"WWW-Authenticate": "Bearer"})
+    # Check both deadlines atomically. Commit before a long-running search so it
+    # cannot hold the session row lock and block logout or other requests.
+    user = db.execute(text("""UPDATE traveler_session AS s SET last_seen_at=clock_timestamp()
+        FROM traveler AS t WHERE s.traveler_id=t.id AND s.digest=:key
+        AND s.expires_at>clock_timestamp()
+        AND s.last_seen_at>clock_timestamp() - :idle
+        RETURNING t.id,t.email,t.display_name,s.digest,
+        (s.expires_at > clock_timestamp() + :fresh_window) AS recent_login"""),
+        {"key": digest(credentials.credentials), "idle": IDLE_LIMIT, "fresh_window": SESSION_LIFETIME - RECENT_LOGIN}).mappings().first()
     if not user:
         raise HTTPException(401, "Traveler session required", headers={"WWW-Authenticate": "Bearer"})
+    db.commit()
     return user
 
 
@@ -76,3 +91,16 @@ def create_account(db, payload):
         VALUES (:id,:email,:name,:password) ON CONFLICT(email) DO NOTHING RETURNING id"""),
         {"id": uuid4(), "email": payload["email"], "name": payload.get("name"),
          "password": payload.get("password")})
+
+
+def session_status(db: DatabaseSession, credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]):
+    """A background tab check must not keep an idle session alive."""
+    if credentials and len(credentials.credentials) == 64:
+        user = db.execute(text("""SELECT t.id,t.email,t.display_name FROM traveler t
+            JOIN traveler_session s ON s.traveler_id=t.id WHERE s.digest=:key
+            AND s.expires_at>clock_timestamp()
+            AND s.last_seen_at>clock_timestamp() - :idle"""),
+            {"key": digest(credentials.credentials), "idle": IDLE_LIMIT}).mappings().first()
+        if user:
+            return dict(user)
+    raise HTTPException(401, "Traveler session required", headers={"WWW-Authenticate": "Bearer"})

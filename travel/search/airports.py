@@ -3,7 +3,7 @@ import csv
 from functools import lru_cache
 from pathlib import Path
 
-from .geography import City, distance, find_city
+from .geography import City, departure_place, distance
 
 
 @lru_cache(maxsize=1)
@@ -31,7 +31,7 @@ def gateway(city):
 def departure_city(value):
     row = airports().get(value.upper()) if len(value) == 3 else None
     if not row:
-        return find_city(value)
+        return departure_place(value)
     municipality = row["city"].split(" (")[0]
     if value.upper() == "DFW":
         municipality = "Dallas"

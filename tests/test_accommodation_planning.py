@@ -90,7 +90,7 @@ def place(identifier, kind="stay", **kwargs):
             attribution="Test inventory",
             lat=45,
             lon=2,
-            **({"stay_type": "hotel"} if kind == "stay" else {}),
+            **({"stay_type": "hotel", "website": "https://hotel.example/"} if kind == "stay" else {}),
         )
         | kwargs
     )
@@ -144,7 +144,7 @@ def test_one_to_two_hours_adjusts_shopping_but_does_not_shorten_events(post_sear
 
 
 @pytest.fixture
-def post_search(tmp_path, monkeypatch):
+def post_search(tmp_path, monkeypatch, signed_in_traveler):
     monkeypatch.setattr(settings, "search_data_dir", tmp_path)
     monkeypatch.setattr(service, "catalog", lambda: ([], {}, None, {}, None))
     monkeypatch.setattr(service, "signals_for", lambda bases, trip: ({}, "fixture"))

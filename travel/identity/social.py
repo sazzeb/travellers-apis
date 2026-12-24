@@ -56,13 +56,8 @@ def social_verify(provider: Provider, body: ProviderProof, db: DatabaseSession):
         email = claims["email"].lower()
         uid = None if intent == "signin" else create_account(db, {"email": email})
         if not uid:
-            existing = db.execute(text("SELECT id, password_hash IS NOT NULL AS has_password FROM traveler WHERE email=:email"),
-                                  {"email": email}).first()
-            if not existing:
-                raise HTTPException(401, "No account found; please sign up")
-            if intent == "signup" or not existing.has_password:
-                raise HTTPException(409, "Account already exists; please sign in with your registered method")
-            uid = existing.id
+            # A matching address is not permission to attach a new login method.
+            raise HTTPException(409, "Sign in with your existing method and link the provider")
         owner = db.scalar(text("""INSERT INTO traveler_identity VALUES (:provider,:sub,:uid)
             ON CONFLICT(provider,subject) DO NOTHING RETURNING traveler_id"""), {**identity, "uid": uid})
         if not owner:
@@ -74,7 +69,11 @@ def social_verify(provider: Provider, body: ProviderProof, db: DatabaseSession):
 
 @router.post("/social/{provider}/link", dependencies=rate_limited)
 def social_link(provider: Provider, body: ProviderProof, user: AuthenticatedTraveler, db: DatabaseSession):
+    if not user["recent_login"]:
+        raise HTTPException(403, "Sign in again to link an account")
     claims, _ = provider_claims(provider, body, db)
+    if claims.get("email_verified") not in (True, "true") or str(claims.get("email", "")).lower() != user["email"]:
+        raise HTTPException(403, "Use the verified email address of this account")
     try:
         db.execute(text("INSERT INTO traveler_identity VALUES (:p,:s,:u)"),
                    {"p": provider, "s": claims["sub"], "u": user["id"]})

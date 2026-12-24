@@ -31,6 +31,8 @@ def begin(db, options, purpose, **context):
 
 @router.post("/register/start")
 def enroll(user: AuthenticatedTraveler, db: DatabaseSession):
+    if not user["recent_login"]:
+        raise HTTPException(403, "Sign in again to register a passkey")
     credentials = db.scalars(text("SELECT credential_id FROM traveler_passkey WHERE traveler_id=:uid"),
                              {"uid": user["id"]})
     options = generate_registration_options(rp_id=settings.passkey_rp_id, rp_name="Travel Wise",
@@ -38,13 +40,13 @@ def enroll(user: AuthenticatedTraveler, db: DatabaseSession):
         exclude_credentials=[PublicKeyCredentialDescriptor(id=bytes(c)) for c in credentials],
         authenticator_selection=AuthenticatorSelectionCriteria(resident_key=ResidentKeyRequirement.REQUIRED,
             user_verification=UserVerificationRequirement.REQUIRED))
-    return begin(db, options, "passkey-register", uid=str(user["id"]))
+    return begin(db, options, "passkey-register", uid=str(user["id"]), session=bytes(user["digest"]).hex())
 
 
 @router.post("/register/finish")
 def enrolled(body: Ceremony, user: AuthenticatedTraveler, db: DatabaseSession):
     pending = consume_challenge(db, "passkey-register", body.token)
-    if pending["uid"] != str(user["id"]):
+    if not user["recent_login"] or pending["uid"] != str(user["id"]) or pending.get("session") != bytes(user["digest"]).hex():
         raise HTTPException(403, "Account mismatch")
     try:
         key = verify_registration_response(credential=body.credential,

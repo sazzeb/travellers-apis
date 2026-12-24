@@ -7,7 +7,7 @@ from sqlalchemy import text
 
 from travel.core.dependencies import DatabaseSession
 from .email_delivery import send_proof
-from .sessions import digest
+from .sessions import digest, session_status
 from .schemas import AuthIntent, Email, EmailCode, Password, Profile, Proof, Signup
 from .sessions import AuthenticatedTraveler, create_challenge, consume_challenge, create_account, issue_session, rate_limited, throttle
 
@@ -103,8 +103,9 @@ def password_login(body: Password, db: DatabaseSession):
 
 
 @router.get("/me")
-def me(user: AuthenticatedTraveler):
-    return {k: user[k] for k in ("id", "email", "display_name")}
+def me(user: AuthenticatedTraveler, db: DatabaseSession):
+    linked = db.scalar(text("SELECT EXISTS (SELECT 1 FROM traveler_identity WHERE traveler_id=:uid AND provider='google')"), {"uid": user["id"]})
+    return {"google_linked": linked, **{k: user[k] for k in ("id", "email", "display_name")}}
 
 
 @router.patch("/me")
@@ -112,10 +113,21 @@ def profile(body: Profile, user: AuthenticatedTraveler, db: DatabaseSession):
     db.execute(text("UPDATE traveler SET display_name=:name WHERE id=:id"),
                {"name": body.display_name, "id": user["id"]})
     db.commit()
-    return {**me(user), "display_name": body.display_name}
+    return {**me(user, db), "display_name": body.display_name}
 
 
 @router.post("/logout", status_code=204)
 def logout(user: AuthenticatedTraveler, db: DatabaseSession):
     db.execute(text("DELETE FROM traveler_session WHERE digest=:key"), {"key": user["digest"]})
     db.commit()
+
+
+@router.post("/logout-all", status_code=204)
+def logout_all(user: AuthenticatedTraveler, db: DatabaseSession):
+    db.execute(text("DELETE FROM traveler_session WHERE traveler_id=:uid"), {"uid": user["id"]})
+    db.commit()
+
+
+@router.get("/session/status")
+def status(user: dict = Depends(session_status)):
+    return user

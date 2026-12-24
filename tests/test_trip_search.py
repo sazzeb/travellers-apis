@@ -47,7 +47,7 @@ def test_android_labeled_departure():
     assert find_city("Denton, Texas") == find_city("Denton, TX")
 
 
-def test_rank_budget_and_unverified_requirements(monkeypatch):
+def test_rank_budget_and_unverified_requirements(monkeypatch, signed_in_traveler):
     city = find_city("Dallas, TX")
     bases = [Base(f"test:{i}", f"Park {i}", city, 32.9 + i / 100, -96.9, "park",
                   {"hiking": "Lake trail"}, ["Lake trail"]) for i in range(12)]
@@ -70,7 +70,7 @@ def test_rank_budget_and_unverified_requirements(monkeypatch):
     assert empty.json()["recommendations"] == []
 
 
-def test_invalid_group_size():
+def test_invalid_group_size(signed_in_traveler):
     response = TestClient(app).post("/api/v1/trips/search", json={
         "query": GROUP, "constraints": {"travelers": 1}, "live_data": False})
     assert response.status_code == 422

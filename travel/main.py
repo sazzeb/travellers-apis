@@ -41,3 +41,15 @@ app.add_middleware(CORSMiddleware, allow_origins=[str(url).rstrip("/") for url i
 @app.exception_handler(TimeoutError)
 async def database_unavailable(request, exc):
     return JSONResponse({"detail": "Catalog temporarily unavailable"}, status_code=503)
+
+
+@app.middleware("http")
+async def private_responses(request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith(("/api/v1/auth/", "/api/v1/trips/")):
+        # Validation errors may otherwise echo raw password, code or token inputs.
+        if request.url.path.startswith("/api/v1/auth/") and response.status_code == 422:
+            response = JSONResponse({"detail": "Invalid account request"}, status_code=422)
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+    return response

@@ -2,11 +2,14 @@
 from dataclasses import dataclass
 import re
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+from travel.identity.sessions import current
 from pydantic import ValidationError
 from travel.planning import service as detailed_planning
 from travel.planning.activity_prices import activity_updates
 from travel.planning.hotel_sites import cached_room_updates
+from travel.planning.locations import destination_locations
+from travel.planning.nearby import nearby, replace
 
 from .budget import estimate
 from .flights import attach_round_trips
@@ -18,7 +21,7 @@ from .intent import SearchRequest, interpret
 from .release_signals import cell, signals_for
 from .responses import SearchResult
 
-router = APIRouter(prefix="/api/v1/trips", tags=["Trip planning"])
+router = APIRouter(prefix="/api/v1/trips", tags=["Trip planning"], dependencies=[Depends(current)])
 
 
 @dataclass
@@ -157,6 +160,9 @@ def search(request: SearchRequest):
 
 
 router.add_api_route("/search/options", detailed_planning.options, methods=["GET"])
+router.add_api_route("/search/locations", destination_locations, methods=["GET"])
 router.add_api_route("/search/activities", activity_updates, methods=["POST"])
 router.add_api_route("/search/rooms", cached_room_updates, methods=["POST"])
+router.add_api_route("/search/nearby", nearby, methods=["POST"])
+router.add_api_route("/search/nearby/replace", replace, methods=["POST"])
 router.add_api_route("/search", detailed_planning.search, methods=["POST"])

@@ -11,6 +11,7 @@ from travel.search.catalog import Base
 from travel.search.geography import City, distance, find_city, normalize
 from travel.search.intent import state_names
 from .places import Place
+from .locations import city_label, matches_region
 from .preferences import canonical
 
 
@@ -52,21 +53,23 @@ def published_room_rate(stay):
 
 
 def in_scope(stay, trip, prefs):
+    if prefs.builder.cities and normalize(city_label(stay.city)) not in prefs.builder.city_names:
+        return False
     regions = {normalize(v) for v in stay.regions}
     states = {state_names().get(region, region.upper()) for region in regions}
     if trip.us_states and (
         stay.country != "US" or not states.intersection(trip.us_states)
     ):
         return False
-    selected_regions = {normalize(v) for v in prefs.builder.regions}
-    if selected_regions and not (regions | {s.lower() for s in states}).intersection(
-        selected_regions
-    ):
+    if prefs.builder.regions and not matches_region(stay, prefs.builder.regions):
         return False
     if trip.destination:
         name, _, qualifier = trip.destination.partition(",")
         city = stay.city.split(" (")[0]
-        if normalize(name) not in {normalize(city), normalize(city.split("/")[0])}:
+        labels = {normalize(city), normalize(city.split("/")[0])}
+        if normalize(trip.destination) in labels:
+            return True
+        if normalize(name) not in labels:
             return False
         qualifier = qualifier.strip().upper()
         if qualifier and qualifier != stay.country and qualifier not in states:
@@ -93,7 +96,7 @@ def as_base(stay):
 def compare(stay, trip, prefs, first, fares, prices, local_themes, defer_transport_budget=False,
             *, defer_rating=False, rejected=None):
     base = as_base(stay)
-    if not trip.destination and any(
+    if not trip.destination and not prefs.builder.cities and any(
         distance(o.latitude, o.longitude, stay.lat, stay.lon) < 5
         for o in (departure_city(g.city) for g in trip.origins)
     ):

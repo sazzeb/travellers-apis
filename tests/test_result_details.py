@@ -80,6 +80,47 @@ def test_step_free_website_evidence_checked_before_final_rejection(post_search, 
     assert not response["recommendations"] and not response["no_match_reason"]
 
 
+def test_no_url_is_excluded_before_ranking_and_from_alternatives(post_search):
+    builder = {"countries": ["FR"], "days": 3, "include_alternatives": True}
+    invalid = [place("wv:Q123", website=None, details={"email": "desk@hotel.example"}),
+               place("Private", website="http://127.0.0.1/"),
+               place("Bad", website="javascript:bad"), place("Blank", website=" ")]
+    response = post_search(invalid, builder, full_response=True)
+    assert not response["recommendations"] and not response["alternatives"]
+    assert "URL" in response["no_match_reason"]
+    records = invalid + [place("Real", website=None, booking_url="https://supplier.example/book")]
+    assert [p["id"] for p in post_search(records, builder, limit=1)] == ["Real"]
+    result = post_search(records, dict(builder, exact_matches_only=True), full_response=True)
+    assert [p["id"] for p in result["alternatives"]] == ["Real"]
+
+
+def test_live_reserve_replaces_blocked_hotel_without_relaxing_spacing(post_search, monkeypatch):
+    from travel.planning import service, hotel_http
+    from travel.core.settings import settings
+
+    monkeypatch.setattr(settings, "foursquare_places_api_key", None)
+    monkeypatch.setattr(service, "typical_weather", lambda *args: {})
+    monkeypatch.setattr(service, "attach_round_trips", lambda *args: None)
+    monkeypatch.setattr(service, "enrich_prices", lambda *args, **kwargs: None)
+    monkeypatch.setattr(service, "local_places", lambda *args: [])
+    monkeypatch.setattr(service, "enrich_photos", lambda rows: rows)
+    def get(self, url, **kwargs):
+        if "blocked" in url:
+            raise ValueError("HTTP 403")
+        return url, b'<title>Garden Hotel</title><img src="/hotel.jpg"><article><h2>King Room</h2><span class="price">EUR 120 per night</span></article>'
+
+    monkeypatch.setattr(hotel_http.Site, "get", get)
+    records = [place("Z", name="Blocked Hotel", website="https://blocked.example/"),
+               place("A", name="Garden Hotel", website="https://garden.example/")]
+    builder = {"countries": ["FR"], "days": 3, "include_alternatives": True}
+    plan, = post_search(records, builder, limit=1, live_data=True)
+    assert plan["id"] == "A"
+    stay = plan["accommodation"]
+    assert stay["photos"] == ["https://garden.example/hotel.jpg"]
+    assert stay["details"]["official_site"]["rooms"][0]["rate"]["amount"] == 120
+    assert not plan["fit"]["lodging_quote_matched"]
+
+
 def test_photo_enrichment_joins_by_id_and_deduplicates(monkeypatch):
     original = place("wv:Q123", photos=["https://commons.wikimedia.org/wiki/Special:FilePath/Old.jpg"])
     other = place("different")
