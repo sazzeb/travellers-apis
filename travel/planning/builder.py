@@ -53,6 +53,13 @@ def recover_form_choices(request):
                                       "query": "; ".join(remaining)})
 
 
+class DestinationChoice(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    code: str = Field(pattern="^[A-Z]{2}$")
+    region: str = Field(max_length=160)
+    city: str = Field(max_length=160)
+
+
 class Builder(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     continents: list[str] = Field(
@@ -65,6 +72,7 @@ class Builder(BaseModel):
         default_factory=list, max_length=30, description="State/region names"
     )
     city: str | None = Field(default=None, max_length=120)
+    destination_choices: list[DestinationChoice] = Field(default_factory=list)
     cities: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(
         default_factory=list, description="Any of these cities within the selected country and region"
     )
@@ -108,6 +116,12 @@ class Builder(BaseModel):
 
     @model_validator(mode="after")
     def validate_choices(self):
+        if self.destination_choices:
+            if self.city or self.cities or self.regions:
+                raise ValueError("Choose either specific destinations or general area filters")
+            if any(p.code not in self.countries or not (p.region or p.city)
+                   for p in self.destination_choices):
+                raise ValueError("Check each destination and its country")
         if self.city and self.cities:
             raise ValueError("Use either city or cities, not both")
         for field in ("Apply to", "Budget limit", "Currency"):

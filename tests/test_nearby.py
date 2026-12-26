@@ -36,12 +36,12 @@ def client(tmp_path, monkeypatch, signed_in_traveler):
         hotel("No link", 45.002, website=None), hotel("Outside", 45, lon=2.25),
         hotel("Other country", 45.003, country="DE"),
         hotel("First", 45.005, published_price="USD 105/night"),
-        hotel("Second", 45.014, amenities=["Step-free entrance"], quote={
+        hotel("Second", 45.014, amenities=["Step-free entrance"], published_price="€650-8,500", quote={
             "checkin": "2027-06-01", "checkout": "2027-06-03", "guests": 3, "rooms": 2,
             "total_usd_including_fees": 463.21, "expires_at": "2099-01-01T00:00:00Z",
             "booking_url": "https://hotel.example/book",
         }),
-        hotel("Beyond", 45.015),
+        hotel("Beyond", 45.015, details={"rooms": [{"name": "Suite", "price": "€270 per night"}]}),
         *(hotel(f"Stay{i}", 45.02 + i * .002) for i in range(38)),
     ])
     return TestClient(app)
@@ -63,8 +63,15 @@ def test_nearby_uses_distance_not_shortlist_and_never_pads(client):
     assert first["total"] == 105 * data["rooms"] * data["nights"]
     assert first["basis"] == "published guide estimate"
     assert second["basis"] == "allowance"
+    assert second["total"] is None
+    assert second["published_price"] == "€650-8,500"
     assert second["expires_at"] is None
     stays = client.post(PATH, json=body(10)).json()["stays"]
+    example = next(s for s in stays if s["id"] == "Beyond")
+    assert example["total"] is None
+    assert example["published_room"]["name"] == "Suite"
+    assert example["published_room"]["rate"]["amount"] == 270
+    assert example["published_room"]["rate"]["currency"] == "EUR"
     assert len(stays) == len({s["id"] for s in stays}) == 30
     assert [s["miles"] for s in stays] == sorted(s["miles"] for s in stays)
     assert all(s["miles"] <= 10 for s in stays)

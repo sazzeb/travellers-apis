@@ -39,6 +39,9 @@ class IdentitySettings(BaseSettings):
     smtp_username: str | None = None
     smtp_password: SecretStr | None = None
     smtp_from: str | None = None
+    twilio_account_sid: str | None = None
+    twilio_auth_token: SecretStr | None = None
+    twilio_from: str | None = None
     google_client_ids: list[str] = []
     apple_client_ids: list[str] = []
     passkey_rp_id: str = "localhost"
@@ -59,6 +62,13 @@ class IdentitySettings(BaseSettings):
 
 
 class TravelWiseSettings(DatasetSettings, IdentitySettings):
+    booking_mode: Literal["off", "demo", "test", "live"] = "off"
+    booking_app_url: AnyHttpUrl = AnyHttpUrl("http://localhost:3000")
+    stripe_secret_key: SecretStr | None = None
+    stripe_webhook_secret: SecretStr | None = None
+    booking_supplier_url: AnyHttpUrl | None = None
+    booking_supplier_token: SecretStr | None = None
+
     model_config = SettingsConfigDict(env_file=Path(__file__).resolve().parents[2] / ".env", extra="ignore")
 
     @classmethod

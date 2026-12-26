@@ -2,13 +2,13 @@
 
 import json
 import re
-import unicodedata
-from datetime import date
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
 
 from .hotel_http import absolute, domain
+from .listing_html import CURRENCY, DECOR, MONEY, clean, images, key, text, values
+from .room_rates import NIGHT, card_rate, rate, room_offer, room_search
 
 ROOM = re.compile(
     r"\b(?:room[s]?|suites?|apartment[s]?|villa[s]?|studio[s]?|bungalows?|camera|camere|doppia|tripla|"
@@ -35,23 +35,6 @@ AMENITY = re.compile(
     r"petit.déjeuner|sèche.cheveux|salle de bains privative|ascenseur|piscine|fitnessraum)\b",
     re.I,
 )
-DECOR = re.compile(
-    r"(?:logo|favicon|icon|flag|sprite|loader|pixel|marker|avatar|badge|sponsor|award|placeholder|"
-    r"tracking|tripadvisor|facebook|instagram|payment|blank\.|/intro[-.]|poster[-.]|bg-view-demo|\.svg|\.gif|\.ico|"
-    r"(?:^|[/_.-])(?:sketch|illustration|floorplan|floor-plan)(?:[/_.-]|$)|"
-    r"translate\.|translation|/sep\.|footer_sep|under-construction|/popup-|/shutterstock_|/widget|/default-avatar|/social-share|/teilen-vorschau)",
-    re.I,
-)
-NIGHT = re.compile(
-    r"\b(?:night|nacht|notte|nuit|noite|noche|gece|nightly|NIU|Übernachtung)\b|一泊|每晚",
-    re.I,
-)
-CURRENCY = r"EUR|USD|GBP|CHF|CAD|AUD|JPY|NZD|PLN|CZK|HUF|DKK|SEK|NOK|INR|THB|ZAR|BRL|MXN|KRW|IDR|MYR|VND|€|£|US\$|\$"
-MONEY = re.compile(
-    rf"(?<!\w)(?:({CURRENCY})\s*(\d[\d.,\u00a0]*)|"
-    rf"(\d[\d.,\u00a0]*)\s*({CURRENCY}))(?!\w)",
-    re.I,
-)
 HEADING = 'h1,h2,h3,h4,h5,h6,[itemprop="name"],.post_title_box a,a.title,.room-title,.room-name,.card-title,.card-room__link,.w-pricing-item-title,.heading > p:first-child > strong'
 NOT_ROOM = re.compile(
     r"\b(?:steam room|room equipment|room overview|dining room|function rooms?|club room for events|"
@@ -64,14 +47,6 @@ NOT_ROOM = re.compile(
     r"|^\d+ (?:unique|rooms)|^rooms? & suites? |^comfortable rooms,|^room for two —",
     re.I,
 )
-NON_ROOM_RATE = re.compile(
-    r"\b(?:credit|voucher|cashback|savings?|discount|resort fee|parking fee|gift card|"
-    r"food and beverage|turndown|upgrade fee|off your stay)\b|"
-    r"\b(?:dep[oó]sito|fianza|caution|kaution|deposit|supplemento?|supplément|"
-    r"suplemento|package|paquete|forfait|arrangement|per stay|per person|pro person|par personne|por persona)\b"
-    r"|/(?:ud|unit)\b",
-    re.I,
-)
 HOTELS = {
     "hotel",
     "lodgingbusiness",
@@ -81,28 +56,6 @@ HOTELS = {
     "motel",
     "campground",
 }
-
-
-def clean(value):
-    return " ".join(str(value or "").split())
-
-
-def text(node):
-    return clean(node.get_text(" ", strip=True)) if node else ""
-
-
-def key(value):
-    return (
-        " ".join(
-            re.findall(
-                r"\w+",
-                unicodedata.normalize("NFKD", value.casefold())
-                .encode("ascii", "ignore")
-                .decode(),
-            )
-        )
-        or value.casefold()
-    )
 
 
 def identifies(stay, name):
@@ -139,222 +92,6 @@ def identifies(stay, name):
         and address in given
         and all(w in given for w in core)
     )
-
-
-def amount(value):
-    s = str(value).strip().rstrip(".,").replace("\xa0", "").replace(" ", "")
-    if not re.fullmatch(r"\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?", s):
-        return None
-    parts = re.split(r"[.,]", s)
-    cents = parts.pop() if len(parts) > 1 and len(parts[-1]) <= 2 else ""
-    number = float("".join(parts) + "." + cents)
-    return number if 0 < number <= 1_000_000 else None
-
-
-def rate(value, unit="", currency=None, *, country=None):
-    value = str(value or "")
-    if currency is None:
-        matches = list(MONEY.finditer(value))
-        if len(matches) != 1:
-            return None
-        a, b, c, d = matches[0].groups()
-        currency, value = a or d, b or c
-    if not isinstance(currency, str):
-        return None
-    currency = currency.upper()
-    if currency == "$":
-        # Never interpret every dollar sign as USD. Reject ambiguous ranges
-        # and conflicting currency labels, even within a single room card.
-        if country != "US" or re.search(
-            r"\b(?:CAD|AUD|NZD|MXN|EUR|GBP)\b|\d\s*[-–—]\s*\d", unit, re.I
-        ):
-            return None
-        currency = "USD"
-    code = {"€": "EUR", "£": "GBP", "US$": "USD"}.get(currency, currency)
-    price = amount(value)
-    if not price or not re.fullmatch("[A-Z]{3}", code):
-        return None
-    if NON_ROOM_RATE.search(unit) or re.search(
-        r"(?:per|pro|por|par|/)\s*(?:person|guest|adult|ospite|pax)|week|month|package|deposit|tax|supplement|settimana|semaine|semana|woche|\d+\s+(?:nights|notti|nuits|noches|nächte)",
-        unit,
-        re.I,
-    ):
-        return None
-    return {
-        "amount": price,
-        "currency": code,
-        "per_night": bool(NIGHT.search(unit)),
-        "from_price": bool(
-            re.search(
-                r"\b(?:from|starting at|starts? at|as low as|a partire|desde|ab|[aà] partir|lowPrice)\b", unit, re.I
-            )
-        ),
-    }
-
-
-def values(value):
-    return value if isinstance(value, list) else [value] if value else []
-
-
-def room_offer(offer, *, country=None):
-    """Only an explicitly room-scoped price, never a package or a dated quote."""
-    if not isinstance(offer, dict):
-        return None
-    if re.search(
-        r"SoldOut|OutOfStock|Discontinued", str(offer.get("availability")), re.I
-    ):
-        return None
-    specs = values(offer.get("priceSpecification")) or [offer]
-    if len(specs) != 1 or not isinstance(specs[0], dict):
-        return None
-    spec = specs[0]
-    today = date.today()
-    for row in (offer, spec):
-        for field in ("validFrom", "validThrough", "priceValidUntil"):
-            if not row.get(field):
-                continue
-            try:
-                boundary = date.fromisoformat(str(row[field])[:10])
-            except ValueError:
-                return None
-            if (boundary > today if field == "validFrom" else boundary < today):
-                return None
-    unit = " ".join(
-        clean(row.get(k))
-        for row in (offer, spec)
-        for k in ("unitText", "unitCode", "description", "name")
-    )
-    if spec.get("referenceQuantity") and isinstance(spec["referenceQuantity"], dict):
-        qty = spec["referenceQuantity"]
-        if str(qty.get("value", 1)) != "1":
-            return None
-        unit += " " + clean(qty.get("unitText") or qty.get("unitCode"))
-    price = spec.get("price")
-    if price is None:
-        price = spec.get("lowPrice") or spec.get("minPrice")
-        unit += " lowPrice"
-    return rate(price, unit, spec.get("priceCurrency") or offer.get("priceCurrency"),
-                country=country)
-
-
-def room_search(card, url):
-    """Retain the room selector, not the site's default date, guests or session."""
-    links = set()
-    for a in card.select('a[href*="productCode="]'):
-        href = absolute(url, a["href"])
-        if not href or not href.startswith("https://"):
-            continue
-        parsed = urlsplit(href)
-        query = parse_qs(parsed.query)
-        required = (
-            "hotelCodes",
-            "productCode",
-            "dateIn",
-            "lengthOfStayValue",
-            "product[0][adultNumber]",
-        )
-        if not all(len(query.get(k, [])) == 1 for k in required):
-            continue
-        params = {
-            k: query[k][0]
-            for k in ("hotelCodes", "productCode", "client", "languageCode")
-            if k in query
-        }
-        if all(re.fullmatch(r"[\w.-]{1,80}", v) for v in params.values()):
-            links.add(parsed._replace(query=urlencode(params)).geturl())
-    return links.pop() if len(links) == 1 else None
-
-
-def card_rate(card, context, country=None):
-    """A machine-readable amount and its currency must belong to the same card."""
-    amounts = card.select('[itemprop="price"],[data-price],[data-room-price]')
-    if card.has_attr("data-price") or card.has_attr("data-room-price"):
-        amounts.append(card)
-    if len(amounts) != 1:
-        return None
-    node = amounts[0]
-    currency = (
-        node.get("data-currency")
-        or node.get("data-price-currency")
-        or card.get("data-currency")
-    )
-    currencies = card.select('[itemprop="priceCurrency"]')
-    if not currency and len(currencies) == 1:
-        currency = currencies[0].get("content") or text(currencies[0])
-    raw = (
-        node.get("content")
-        or node.get("data-room-price")
-        or node.get("data-price")
-        or text(node)
-    )
-    unit = card.select_one('[itemprop="unitText"],[itemprop="unitCode"]')
-    return rate(
-        raw,
-        context
-        + " "
-        + clean((unit.get("content") or text(unit)) if unit else node.get("data-unit")),
-        currency,
-        country=country,
-    )
-
-
-def images(node, url):
-    for im in node.select(
-        'img,source[srcset],source[data-srcset],[style*="url("],[data-bg],[data-background],div[data-src],meta[property="og:image"]'
-    ):
-        if (
-            im.name == "source"
-            and im.find_parent("picture")
-            and im.parent.select_one(
-                'img[data-src]:not([data-src^="data:"]),img[src]:not([src^="data:"])'
-            )
-        ):
-            continue
-        if im.find_parent(
-            ["div", "span", "section", "li", "a", "ul"],
-            class_=re.compile(
-                r"facilit|logo|footer|social|icon(?![_-]chevron)|lang-switch", re.I
-            ),
-        ):
-            continue
-        if any(
-            str(im.get(k, "")).isdigit() and int(im[k]) < 100
-            for k in ("width", "height")
-        ):
-            continue
-        srcset = im.get("data-srcset") or im.get("srcset", "")
-        bg = re.search(r"""url\(['"]?([^'")]+)""", im.get("style", ""))
-        src = (
-            im.get("data-src")
-            or im.get("nitro-lazy-src")
-            or im.get("data-lazy-src")
-            or im.get("data-original")
-            or im.get("data-bg")
-            or im.get("data-background")
-            or (bg and bg[1])
-            or im.get("content")
-            or (srcset and re.split(r",\s+(?=\S)", srcset)[-1].strip().split(" ")[0])
-            or im.get("src")
-        )
-        if im.name == "div" and not re.search(
-            r"\.(?:jpe?g|webp|avif|png)(?:\?|$)", src or "", re.I
-        ):
-            continue
-        photo = absolute(url, src)
-        if (
-            photo
-            and not DECOR.search(urlsplit(photo).path)
-            and not re.search(
-                r"/(?:i\d+|qr|deskIT|tabletIT|mobileIT)\.\w+$", urlsplit(photo).path
-            )
-        ):
-            if re.search(
-                r"(?:translate|language|award|logo|flag|sprite|icon)\b",
-                im.get("alt", ""),
-                re.I,
-            ):
-                continue
-            yield photo
 
 
 def documents(data, stay):
@@ -616,66 +353,39 @@ def card_for(heading):
     )
 
 
-def parse_page(data, url, stay, *, home=False, alternate=False):
-    soup = BeautifulSoup(data, "html.parser")
-    result = {
-        "photos": [],
-        "rooms": [],
-        "services": [],
-        "amenities": [],
-        "links": [],
-        "source": url,
-    }
-    title = " ".join(
-        n.get("content") or text(n)
-        for n in soup.select('title,h1,meta[property="og:site_name"]')
-    )
-    if re.search(
-        r"domain (?:for sale|is parked)|under construction|site maintenance|domain parking|actualmente en parking|dominio en venta|domaine en vente",
-        text(soup.title) or title,
-        re.I,
-    ):
-        raise ValueError("Parked or unavailable website")
-    structured(soup, url, stay, result)
-    if home and not result.get("rating"):
-        # Require an explicit numeric scale (not the hotel's classification)
-        # and a nearby review count. Never infer a scale from a bare score.
-        match = re.search(
-            r"(?<![\d.])(\d{1,2}(?:[.,]\d+)?)\s*(?:/|out of|sur|von|de)\s*(5|10|100)"
-            r"\s*(?:stars?|étoiles|Sterne)?\s*([1-9]\d{0,2}(?:[., ]\d{3})+|[1-9]\d*)\s*"
-            r"(?:reviews|avis|bewertungen|opiniones|reseñas|beoordelingen)\b",
-            text(soup)[:6000],
-            re.I,
-        )
-        if match:
-            result["rating"] = guest_rating(
-                {
-                    "ratingValue": match[1],
-                    "bestRating": match[2],
-                    "reviewCount": re.sub(r"\D", "", match[3]),
-                },
-                url,
-            )
-    if (
-        home
-        and not identifies(stay, title + " " + text(soup)[:2000])
-        and not result.get("matched_hotel")
-    ):
-        raise ValueError("Property identity not confirmed")
-    if alternate:
-        # A brand site, redirect or email domain alone is not evidence that
-        # this is the correct branch. Require independent location/contact data.
-        visible = key(title + " " + text(soup)[:20000])
-        address = key(stay.address or "").replace(" ", "")
-        phone = re.sub(r"\D", "", stay.phone or "")
-        city = key(stay.city or "")
-        if not (
-            (city and f" {city} " in f" {visible} " and identifies(stay, title))
-            or (len(address) >= 8 and address in visible.replace(" ", ""))
-            or (len(phone) >= 8 and phone in re.sub(r"\D", "", visible))
+def distinguish_occupancies(rooms):
+    # Keep separately priced occupancy variants distinct, without inventing
+    # a difference between two offers for the same occupancy.
+    capacities = {}
+    for room in rooms:
+        if room.get("guests"):
+            capacities.setdefault(room["name"], set()).add(room["guests"])
+    for room in rooms:
+        if room.get("guests") and len(capacities[room["name"]]) > 1:
+            room["name"] += f" · {room['guests']} guests"
+
+
+def collect_amenities(soup, result):
+    for tag in soup.select("li,p,.lead,[itemprop='amenityFeature']"):
+        sentence = text(tag)
+        # Only a standalone positive facility on the property page; never
+        # infer an accessible entrance from a room, lift or nearby station.
+        if (tag.name == "li" and "?" not in sentence and not tag.has_attr("itemprop")
+                and not tag.select_one('del,s,strike,[aria-disabled="true"],.unavailable,.disabled,.excluded')):
+            if key(sentence) in {
+                "step free entrance", "step free main entrance", "no step entrance",
+                "stufenloser eingang", "entree sans marche", "entrada sin escalones",
+                "ingresso senza gradini",
+            } and not re.search("disabled|unavailable|excluded|not-included", str(tag.get("class")), re.I):
+                result["amenities"].append("Step-free entrance")
+        if len(sentence) > 600 or re.search(
+            r"\b(no|not|senza|non|sin|kein|sans|nearby|vicino|near)\b", sentence, re.I
         ):
-            raise ValueError("Alternate property identity not confirmed")
-    room_photos = embedded_photos(soup, url)
+            continue
+        result["amenities"].extend(AMENITY.findall(sentence))
+
+
+def collect_property_links(soup, url, result, *, home):
     base_path = urlsplit(url).path
     property_path = re.match(r"^(/[^/]+-hotel-[^/]+)\.html?$", base_path, re.I)
     # Scope brand sites to this property; do not follow chain-wide destinations.
@@ -822,6 +532,10 @@ def parse_page(data, url, stay, *, home=False, alternate=False):
                 ):
                     result["booking"] = url
                     break
+
+
+def collect_gallery(soup, url, result):
+    """Remove shared navigation only after extracting booking and detail links."""
     for node in soup.select(
         'nav,header nav,footer,script,style,noscript,form,[class*="faq" i],.related-hotels,[class*="nearby-hotels"],[class*="related-post"],[class*="blog-grid"]'
     ):
@@ -829,6 +543,9 @@ def parse_page(data, url, stay, *, home=False, alternate=False):
     result["photos"].extend(images(soup.find("main") or soup, url))
     if not result["photos"] and soup.find("main"):
         result["photos"].extend(images(soup, url))
+
+
+def collect_rate_tables(soup, url, country, result):
     for row in soup.select("table tr"):
         cells = row.find_all(["th", "td"], recursive=False)
         if len(cells) < 2:
@@ -837,11 +554,13 @@ def parse_page(data, url, stay, *, home=False, alternate=False):
         if not ROOM.search(label) or len(label) > 90 or "?" in label:
             continue
         table = row.find_parent("table")
+        if not table:
+            continue
         header_row = table.find("tr")
         header = text(header_row)
         # Do not pick a season, a meal plan or a price range on behalf of a guest.
         context = text(row) + " " + header
-        price = rate(text(row), context, country=stay.country)
+        price = rate(text(row), context, country=country)
         # Accept a bare amount only under a single, explicitly denominated
         # nightly column. Never pick one of several seasons or occupancies.
         if not price and len(cells) == 2 and header_row is not row:
@@ -849,9 +568,12 @@ def parse_page(data, url, stay, *, home=False, alternate=False):
             if len(columns) == 2 and NIGHT.search(text(columns[1])):
                 currencies = re.findall(rf"(?<!\w)(?:{CURRENCY})(?!\w)", text(columns[1]), re.I)
                 if len(currencies) == 1 and not NOT_ROOM.search(label):
-                    price = rate(text(cells[1]), context, currencies[0], country=stay.country)
+                    price = rate(text(cells[1]), context, currencies[0], country=country)
         if price and NIGHT.search(context) and not MONEY.search(header):
             result["rooms"].append({"name": label, "source": url, "rate": price})
+
+
+def collect_room_links(soup, url, result):
     # Some templates publish the room categories only as a list of detail links.
     category = re.compile(
         r"^(?:single|double|triple|quadruple|junior|family|doppia|singola|tripla) (?:economy|classic|prestige|standard|suite|deluxe|superior|room)(?: plus)?$",
@@ -866,6 +588,9 @@ def parse_page(data, url, stay, *, home=False, alternate=False):
                     result["rooms"].append(
                         {"name": text(a), "source": url, "link": link}
                     )
+
+
+def collect_room_cards(soup, url, country, room_photos, result):
     for heading in soup.select(HEADING):
         name = text(heading).strip(" -–|")
         if (
@@ -1079,12 +804,12 @@ def parse_page(data, url, stay, *, home=False, alternate=False):
             context = ""
         parsed = (
             rate(context, unit + " " + (clean(price.get("title")) if price else ""),
-                 country=stay.country)
+                 country=country)
             if len(prices) <= 1
             else None
         )
         if not parsed and len(prices) <= 1 and not MONEY.search(unit):
-            parsed = card_rate(card, unit, stay.country)
+            parsed = card_rate(card, unit, country)
         if generic_heading and not (
             name.casefold() == "suites" and parsed and link and len(desc) >= 20
             and len([h for h in card.select(HEADING) if not MONEY.search(text(h))]) == 1
@@ -1115,32 +840,75 @@ def parse_page(data, url, stay, *, home=False, alternate=False):
                 "link": link,
             }
         )
-    # Keep separately priced occupancy variants distinct, without inventing
-    # a difference between two offers for the same occupancy.
-    capacities = {}
-    for room in result["rooms"]:
-        if room.get("guests"):
-            capacities.setdefault(room["name"], set()).add(room["guests"])
-    for room in result["rooms"]:
-        if room.get("guests") and len(capacities[room["name"]]) > 1:
-            room["name"] += f" · {room['guests']} guests"
-    for tag in soup.select("li,p,.lead,[itemprop='amenityFeature']"):
-        sentence = text(tag)
-        # Only a standalone positive facility on the property page; never
-        # infer an accessible entrance from a room, lift or nearby station.
-        if (tag.name == "li" and "?" not in sentence and not tag.has_attr("itemprop")
-                and not tag.select_one('del,s,strike,[aria-disabled="true"],.unavailable,.disabled,.excluded')):
-            if key(sentence) in {
-                "step free entrance", "step free main entrance", "no step entrance",
-                "stufenloser eingang", "entree sans marche", "entrada sin escalones",
-                "ingresso senza gradini",
-            } and not re.search("disabled|unavailable|excluded|not-included", str(tag.get("class")), re.I):
-                result["amenities"].append("Step-free entrance")
-        if len(sentence) > 600 or re.search(
-            r"\b(no|not|senza|non|sin|kein|sans|nearby|vicino|near)\b", sentence, re.I
+
+
+def parse_page(data, url, stay, *, home=False, alternate=False):
+    soup = BeautifulSoup(data, "html.parser")
+    result = {
+        "photos": [],
+        "rooms": [],
+        "services": [],
+        "amenities": [],
+        "links": [],
+        "source": url,
+    }
+    title = " ".join(
+        n.get("content") or text(n)
+        for n in soup.select('title,h1,meta[property="og:site_name"]')
+    )
+    if re.search(
+        r"domain (?:for sale|is parked)|under construction|site maintenance|domain parking|actualmente en parking|dominio en venta|domaine en vente",
+        text(soup.title) or title,
+        re.I,
+    ):
+        raise ValueError("Parked or unavailable website")
+    structured(soup, url, stay, result)
+    if home and not result.get("rating"):
+        # Require an explicit numeric scale (not the hotel's classification)
+        # and a nearby review count. Never infer a scale from a bare score.
+        match = re.search(
+            r"(?<![\d.])(\d{1,2}(?:[.,]\d+)?)\s*(?:/|out of|sur|von|de)\s*(5|10|100)"
+            r"\s*(?:stars?|étoiles|Sterne)?\s*([1-9]\d{0,2}(?:[., ]\d{3})+|[1-9]\d*)\s*"
+            r"(?:reviews|avis|bewertungen|opiniones|reseñas|beoordelingen)\b",
+            text(soup)[:6000],
+            re.I,
+        )
+        if match:
+            result["rating"] = guest_rating(
+                {
+                    "ratingValue": match[1],
+                    "bestRating": match[2],
+                    "reviewCount": re.sub(r"\D", "", match[3]),
+                },
+                url,
+            )
+    if (
+        home
+        and not identifies(stay, title + " " + text(soup)[:2000])
+        and not result.get("matched_hotel")
+    ):
+        raise ValueError("Property identity not confirmed")
+    if alternate:
+        # A brand site, redirect or email domain alone is not evidence that
+        # this is the correct branch. Require independent location/contact data.
+        visible = key(title + " " + text(soup)[:20000])
+        address = key(stay.address or "").replace(" ", "")
+        phone = re.sub(r"\D", "", stay.phone or "")
+        city = key(stay.city or "")
+        if not (
+            (city and f" {city} " in f" {visible} " and identifies(stay, title))
+            or (len(address) >= 8 and address in visible.replace(" ", ""))
+            or (len(phone) >= 8 and phone in re.sub(r"\D", "", visible))
         ):
-            continue
-        result["amenities"].extend(AMENITY.findall(sentence))
+            raise ValueError("Alternate property identity not confirmed")
+    room_photos = embedded_photos(soup, url)
+    collect_property_links(soup, url, result, home=home)
+    collect_gallery(soup, url, result)
+    collect_rate_tables(soup, url, stay.country, result)
+    collect_room_links(soup, url, result)
+    collect_room_cards(soup, url, stay.country, room_photos, result)
+    distinguish_occupancies(result["rooms"])
+    collect_amenities(soup, result)
     if (
         result["rooms"]
         and soup.select_one(".loop-listing-room")

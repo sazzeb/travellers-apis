@@ -1,7 +1,7 @@
-from datetime import timedelta
 import hashlib
 import json
 import secrets
+from datetime import timedelta
 from typing import Annotated
 from uuid import uuid4
 
@@ -10,7 +10,9 @@ from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import text
 
 from travel.core.dependencies import DatabaseSession
+
 from .editor_access import bearer
+
 
 def digest(value):
     return hashlib.sha256(value.encode()).digest()
@@ -66,9 +68,21 @@ def issue_session(db, user_id):
     return {"access_token": token, "token_type": "bearer", "expires_in": int(SESSION_LIFETIME.total_seconds())}
 
 
-def current(db: DatabaseSession, credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]):
+BearerCredentials = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
+
+
+def session_required() -> HTTPException:
+    return HTTPException(401, "Traveler session required", headers={"WWW-Authenticate": "Bearer"})
+
+
+def require_session_key(credentials: HTTPAuthorizationCredentials | None) -> bytes:
     if not credentials or len(credentials.credentials) != 64:
-        raise HTTPException(401, "Traveler session required", headers={"WWW-Authenticate": "Bearer"})
+        raise session_required()
+    return digest(credentials.credentials)
+
+
+def current(db: DatabaseSession, credentials: BearerCredentials):
+    session_key = require_session_key(credentials)
     # Check both deadlines atomically. Commit before a long-running search so it
     # cannot hold the session row lock and block logout or other requests.
     user = db.execute(text("""UPDATE traveler_session AS s SET last_seen_at=clock_timestamp()
@@ -77,9 +91,9 @@ def current(db: DatabaseSession, credentials: Annotated[HTTPAuthorizationCredent
         AND s.last_seen_at>clock_timestamp() - :idle
         RETURNING t.id,t.email,t.display_name,s.digest,
         (s.expires_at > clock_timestamp() + :fresh_window) AS recent_login"""),
-        {"key": digest(credentials.credentials), "idle": IDLE_LIMIT, "fresh_window": SESSION_LIFETIME - RECENT_LOGIN}).mappings().first()
+        {"key": session_key, "idle": IDLE_LIMIT, "fresh_window": SESSION_LIFETIME - RECENT_LOGIN}).mappings().first()
     if not user:
-        raise HTTPException(401, "Traveler session required", headers={"WWW-Authenticate": "Bearer"})
+        raise session_required()
     db.commit()
     return user
 
@@ -93,14 +107,14 @@ def create_account(db, payload):
          "password": payload.get("password")})
 
 
-def session_status(db: DatabaseSession, credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]):
+def session_status(db: DatabaseSession, credentials: BearerCredentials):
     """A background tab check must not keep an idle session alive."""
-    if credentials and len(credentials.credentials) == 64:
-        user = db.execute(text("""SELECT t.id,t.email,t.display_name FROM traveler t
-            JOIN traveler_session s ON s.traveler_id=t.id WHERE s.digest=:key
-            AND s.expires_at>clock_timestamp()
-            AND s.last_seen_at>clock_timestamp() - :idle"""),
-            {"key": digest(credentials.credentials), "idle": IDLE_LIMIT}).mappings().first()
-        if user:
-            return dict(user)
-    raise HTTPException(401, "Traveler session required", headers={"WWW-Authenticate": "Bearer"})
+    session_key = require_session_key(credentials)
+    user = db.execute(text("""SELECT t.id,t.email,t.display_name FROM traveler t
+        JOIN traveler_session s ON s.traveler_id=t.id WHERE s.digest=:key
+        AND s.expires_at>clock_timestamp()
+        AND s.last_seen_at>clock_timestamp() - :idle"""),
+        {"key": session_key, "idle": IDLE_LIMIT}).mappings().first()
+    if user:
+        return dict(user)
+    raise session_required()

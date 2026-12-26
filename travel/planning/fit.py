@@ -2,6 +2,9 @@
 
 from urllib.parse import urlencode
 
+from .places import DINING
+
+
 def trip_fit(stay, visits, prefs, quoted, evidence):
     requested = prefs.themes - prefs.excluded
     matched = requested.intersection(evidence)
@@ -22,7 +25,7 @@ def trip_fit(stay, visits, prefs, quoted, evidence):
         "matched_interests": sorted(matched),
         "unmatched_interests": sorted(requested - matched),
         "scheduled_stops": len(visits),
-        "scheduled_activities": sum(p.kind not in {"eat", "drink"} for p in visits),
+        "scheduled_activities": sum(p.kind not in DINING for p in visits),
         "scheduled_events": sum(p.kind == "event" for p in visits),
         "event_requested": prefs.wants_events,
         "missing_stay_fields": missing,

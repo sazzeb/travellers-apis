@@ -3,7 +3,18 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    HttpUrl,
+    field_validator,
+    model_validator,
+)
+
+DINING = frozenset({"eat", "drink"})
+OUTINGS = frozenset({"see", "do", "buy", "event"})
 
 
 class Quote(BaseModel):

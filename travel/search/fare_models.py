@@ -1,5 +1,4 @@
 """Learn domestic relative affordability and fare quantiles from lagged DOT market averages."""
-from collections import defaultdict
 from dataclasses import dataclass
 from itertools import groupby
 

@@ -7,7 +7,7 @@ import pyarrow.parquet as pq
 import pytest
 from fastapi.testclient import TestClient
 
-from travel.datasets import COLUMNS, Source, build
+from travel.datasets import COLUMNS, build
 from travel.main import app
 
 

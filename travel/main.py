@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -17,18 +18,26 @@ from travel.identity.signup_link import router as signup_link_router
 from travel.identity.social import router as social_router
 from travel.identity.passkeys import router as passkeys_router
 from travel.search.service import router as trip_search_router
+from travel.reminders import dispatch, router as reminder_router
+from travel.bookings import router as booking_router
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    stop = asyncio.Event()
+    notifications = asyncio.create_task(dispatch(stop))
     try:
         yield
     finally:
+        stop.set()
+        await notifications
         destination_cache.close()
         engine.dispose()
 
 
 app = FastAPI(title="Travel Wise API", version="1.0.0", lifespan=lifespan)
+app.include_router(reminder_router)
+app.include_router(booking_router)
 accounts_router.include_router(passkeys_router)
 accounts_router.include_router(social_router)
 for router in (health_router, signup_link_router, accounts_router, catalog_router, events_router, recommendations_router, trip_search_router):
@@ -48,7 +57,7 @@ async def private_responses(request, call_next):
     response = await call_next(request)
     if request.url.path.startswith(("/api/v1/auth/", "/api/v1/trips/")):
         # Validation errors may otherwise echo raw password, code or token inputs.
-        if request.url.path.startswith("/api/v1/auth/") and response.status_code == 422:
+        if request.url.path.startswith(("/api/v1/auth/", "/api/v1/trips/reminders", "/api/v1/trips/bookings")) and response.status_code == 422:
             response = JSONResponse({"detail": "Invalid account request"}, status_code=422)
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"

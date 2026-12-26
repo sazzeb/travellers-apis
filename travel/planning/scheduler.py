@@ -3,17 +3,27 @@
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import timedelta
-from math import ceil
-import re
-from urllib.parse import urlsplit
 
-from travel.search.geography import distance, normalize
-from .preferences import EVENT_TYPES, GROUPS, canonical
-from .experience import VisitBudget, category, themes, visit_price
+from travel.search.geography import normalize
 
-DURATIONS = {"eat": 60, "drink": 40, "buy": 135, "see": 95, "do": 105, "event": 120}
-OUTINGS = {"see", "do", "buy", "event"}
-DINING = {"eat", "drink"}
+from .experience import VisitBudget, category, visit_price
+from .meal_suggestions import suggest_meals as suggest_meals
+from .places import DINING, OUTINGS
+from .preferences import GROUPS
+from .visit_selection import eligible_places
+from .visit_slots import Slot, daily_slots
+from .visit_timing import (
+    VisitDuration,
+    VisitTiming,
+    checkin_start,
+    clock,
+    leg,
+    opening_intervals,
+    parse_clock,
+    time_windows,
+    visit_start,
+)
+
 CATEGORIES = {
     "comedy",
     "festival",
@@ -28,30 +38,6 @@ CATEGORIES = {
 }
 
 
-def clock(minutes):
-    return f"{(minutes // 60) % 24:02}:{minutes % 60:02}" + (
-        f" (+{minutes // 1440}d)" if minutes >= 1440 else ""
-    )
-
-
-def parse_clock(value):
-    value = re.sub(r"([ap])\.m\.?$", r"\1m", (value or "").strip(), flags=re.I)
-    match = re.fullmatch(r"\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*", value or "", re.I)
-    if not match:
-        return None
-    h, m = int(match[1]), int(match[2] or 0)
-    if m >= 60 or h > 23 or (match[3] and not 1 <= h <= 12):
-        return None
-    if match[3]:
-        h = h % 12 + (12 if match[3].lower() == "pm" else 0)
-    return h * 60 + m
-
-
-def checkin_start(value):
-    # A guide may give a check-in range (e.g. 11:00–24:00).
-    return parse_clock(re.split(r"\s*[-–—]\s*", value or "", maxsplit=1)[0])
-
-
 @dataclass
 class Progress:
     budget: VisitBudget
@@ -62,274 +48,28 @@ class Progress:
     groups: set = field(default_factory=set)
 
 
-def opening_intervals(place, day):
-    if place.event_start:
-        return [(0, 2880)]
-    if place.opening_windows is not None and day:
-        today = list(place.opening_windows.get(day.isoweekday(), []))
-        following = place.opening_windows.get(day.isoweekday() % 7 + 1, [])
-        for a, b in following:
-            if a == 0 and today and today[-1][1] == 1440:
-                today[-1] = (today[-1][0], 1440 + b)
-            else:
-                today.append((1440 + a, 1440 + b))
-        return today
-    hours = (place.hours or "").lower().strip()
-    if hours in {"24 hours", "24/7", "open 24 hours"}:
-        return [(0, 2880)]
-    if hours.endswith(" daily"):
-        hours = "daily " + hours.removesuffix(" daily")
-    rule = re.fullmatch(r"daily[:, ]+(\d{1,2}:\d{2})\s*[-–]\s*(\d{1,2}:\d{2})", hours)
-    if rule:
-        a, b = (parse_clock(t) for t in rule.groups())
-        if a is not None and b is not None and b != a:
-            closing = b if b > a else 1440 + b
-            return [(a, closing), (a + 1440, closing + 1440)]
-    if day and hours:
-        # Guide listings often group split lunch and dinner hours by weekday.
-        weekdays = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-        labels = "|".join(weekdays)
-        for match in re.finditer(
-            rf"\b({labels})(?:\s*[-–]\s*({labels}))?\s+"
-            r"(closed|\d{1,2}:\d{2}\s*[-–]\s*\d{1,2}:\d{2}"
-            r"(?:[ ,]+\d{1,2}:\d{2}\s*[-–]\s*\d{1,2}:\d{2})*)", hours
-        ):
-            a = weekdays.index(match[1])
-            b = weekdays.index(match[2] or match[1])
-            if (day.weekday() - a) % 7 > (b - a) % 7:
-                continue
-            intervals = []
-            for left, right in re.findall(r"(\d{1,2}:\d{2})\s*[-–]\s*(\d{1,2}:\d{2})", match[3]):
-                start, end = parse_clock(left), parse_clock(right)
-                if start is None or end is None or start == end:
-                    return None
-                intervals.append((start, end if end > start else end + 1440))
-            return intervals
-    return None
-
-
-def visit_start(ready, duration, latest, windows, hours):
-    """Intersect the user's local time windows with actual opening intervals."""
-    possible = []
-    for a, b in windows:
-        for opens, closes in hours if hours is not None else [(0, 2880)]:
-            start = max(ready, a, opens)
-            if start <= latest and start + duration <= min(b, closes):
-                possible.append(start)
-    return min(possible, default=None)
-
-
-def leg(previous, venue, walking):
-    km = distance(previous.lat, previous.lon, venue.lat, venue.lon) * 1.3
-    if walking == "mixed":
-        walking = km <= 0.8
-    minutes = ceil(km / (4 if walking else 24) * 60) + (2 if walking else 6)
-    return minutes, round(km / 1.609344, 1)
-
-
-def time_windows(prefs, trip):
-    selected = prefs.builder.labels("ACTIVITY_TIMES", "Suggested windows")
-    result = []
-    for label in selected:
-        match = re.search(r"(\d\d)–(\d\d)", label)
-        if match:
-            a, b = map(int, match.groups())
-            result.append((a * 60, (b + 24 if b < a else b) * 60))
-    if prefs.builder.activity_window_minutes:
-        result = [prefs.builder.activity_window_minutes]
-    # Adjacent selected periods are continuous. A 16:30 show can run
-    # through 17:00 if afternoon and evening were both selected.
-    merged = []
-    for start, end in sorted(result or [(360, 1560)]):
-        if trip.mornings_only:
-            end = min(end, 720)
-        if start >= end:
+def ticket_reserve(tickets, prices, progress, day, last_day, start, deadline):
+    """Protect one affordable ticket per outstanding event type, in cents."""
+    if not day:
+        return 0
+    hold = 0
+    reserves = {}
+    for event in tickets:
+        when = event.event_start
+        if not day <= when.date() <= last_day:
             continue
-        if merged and start <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
-        else:
-            merged.append((start, end))
-    return merged
-
-
-@dataclass
-class Slot:
-    start: int
-    latest: int
-    kinds: set
-    event: object = None
-    label: str = "Activity"
-
-
-MENU_DIETS = {
-    "VeganDiet": {"vegan", "vegetarian"},
-    "VegetarianDiet": {"vegetarian"},
-    "GlutenFreeDiet": {"gluten free"},
-    "HalalDiet": {"halal"},
-    "KosherDiet": {"kosher"},
-}
-
-
-def menu_matches(items, required):
-    """One named dish must meet the entire request. Never pool separate dishes."""
-    for item in items:
-        if not (item.get("name") or item.get("item")):
+        minute = when.hour * 60 + when.minute
+        if when.date() == day and not start <= minute < deadline:
             continue
-        labels = item.get("suitableForDiet")
-        tags = set()
-        for label in labels if isinstance(labels, list) else [labels]:
-            if isinstance(label, str):
-                tags.update(MENU_DIETS.get(label.rsplit("/", 1)[-1], ()))
-        if required <= tags:
-            return True
-    return False
-
-
-def eligible_places(places, trip, prefs, *, contacts=None):
-    motion_rules = prefs.selected.get("ACCESSIBILITY", set()) | prefs.selected.get(
-        "PRACTICAL_NEEDS", set()
-    )
-    family = bool(
-        trip.child_ages
-        or prefs.builder.children
-        or motion_rules & {"children", "infants"}
-        or (prefs.builder.party or "").lower() == "family"
-    )
-    dietary = {
-        canonical(v) for v in prefs.builder.labels("FOOD_DRINK", "Dietary needs")
-    }
-    access = {
-        canonical(v)
-        for v in prefs.builder.labels("ACCESSIBILITY", "Movement & facilities")
-    } - {"accessible room"}
-    access.update(
-        canonical(v)
-        for v in prefs.builder.labels("ACCESSIBILITY", "Sensory & communication")
-    )
-    place_scores = {}
-    place_reviews = {}
-    place_themes = {}
-    allowed = []
-    for p in places:
-        tags = themes(p)
-        if "step free entrance" in prefs.required and "step free entrance" not in tags:
+        group = event.event_category or "event"
+        if group in progress.themes or event.id in progress.used:
             continue
-        if ("verified access only" in prefs.selected.get("SEARCH_RULES", set())
-                or "Verified details only" in prefs.builder.labels("ACCESSIBILITY")) and access - tags:
-            continue
-        if p.kind == "see" and "free entry" in prefs.selected.get("CULTURE_HISTORY", set()) and "free entry" not in tags:
-            continue
-        text = normalize(" ".join([p.name, p.description or "", *p.tags]))
-        if prefs.excluded & tags or (
-            family
-            and (
-                re.search(r"strip club|adults.only|nightclub|gentlemen.s club", text)
-                or (p.details.get("ageRestrictions") or {}).get("legalAgeEnforced")
-            )
-        ):
-            continue
-        if (
-            "short_walks" in trip.interests
-            or motion_rules & {"low walking distance", "wheelchair accessible route"}
-            or "strenuous activities" in prefs.excluded
-        ) and re.search("strenuous|challenging hike|rock climbing", text):
-            continue
-        if p.kind == "event":
-            event_themes = prefs.themes & EVENT_TYPES
-            if event_themes and not tags.intersection(event_themes):
-                continue
-            if not p.event_start:
-                continue
-            hour = p.event_start.hour
-            windows = prefs.selected.get("EVENTS_NIGHTLIFE", set())
-            if windows & {"matinee", "evening", "late night"} and not (
-                ("matinee" in windows and 12 <= hour < 17)
-                or ("evening" in windows and 17 <= hour < 22)
-                or ("late night" in windows and (hour >= 22 or hour < 4))
-            ):
-                continue
-            if "free admission" in windows and visit_price(p, 1) != 0:
-                continue
-            if "ticketed" in windows and "ticketed" not in tags:
-                continue
-        if p.kind in DINING and dietary - tags and menu_matches(p.menu_items, dietary):
-            tags.update(dietary)
-        relevant = access | (dietary if p.kind in DINING else set())
-        unverified = relevant - tags
-        if prefs.strict and unverified:
-            continue
-        if dietary and p.kind in {"eat", "drink"} and not dietary.issubset(tags):
-            # A menu description is not sufficient evidence of dietary suitability.
-            if contacts is not None:
-                for link in (p.menu, p.website):
-                    if not link:
-                        continue
-                    try:
-                        parsed = urlsplit(link)
-                        if parsed.scheme in {"https", "http"} and parsed.hostname and parsed.username is None:
-                            # Guide text can prioritize an enquiry, never qualify a meal.
-                            hints = sum(1 for term in dietary - tags if term in text)
-                            contacts.append((p, link, (len(dietary & tags), hints), tags))
-                            break
-                    except ValueError:
-                        continue
-            continue
-        place_reviews[p.id] = sorted(unverified)
-        group_match = any(GROUPS.get(g) == p.kind for g in prefs.selected)
-        place_scores[p.id] = (
-            3 * len(prefs.interests_at(p, tags))
-            + 2 * len(prefs.matches(p, tags))
-            + sum(t in text for t in prefs.themes)
-            + int(group_match)
-        )
-        place_themes[p.id] = tags
-        allowed.append(p)
-    allowed.sort(key=lambda p: (place_scores[p.id], p.rating_out_of_five
-                                if p.rating_out_of_five is not None else 2.5), reverse=True)
-    return allowed, place_scores, place_reviews, place_themes
-
-
-def daily_slots(allowed, day, prefs, pace, time_rules, beach_day=False, mornings_only=False):
-    slots = (
-        [Slot(390, 470, {"do"}, label="Exercise")] if "exercise" in prefs.themes else []
-    )
-    slots += [
-        Slot(510, 610, {"eat", "drink"}, label="Breakfast"),
-        Slot(600, 750, {"see", "do", "buy"}),
-        Slot(765, 880, {"eat"}, label="Lunch"),
-        Slot(870, 1020, {"buy", "do", "see"}),
-        Slot(1080, 1220, {"eat"}, label="Dinner"),
-        Slot(1200, 1320, {"see", "do", "buy"}),
-        Slot(1200, 1320, {"drink"}, label="Drinks"),
-    ]
-    if beach_day:
-        slots.insert(0, Slot(600, 720, {"see", "do"}, label="Beach day"))
-    if "Under 1 hour" in time_rules:
-        slots.append(Slot(660, 755, {"see", "do", "buy"}))
-    if "Relaxed" in pace:
-        slots = [s for s in slots if s.start != 1200]
-    if "Packed" in pace:
-        slots.append(Slot(985, 1060, {"see", "buy", "do"}))
-    if day:
-        for p in allowed:
-            if p.event_start and p.event_start.date() == day:
-                minute = p.event_start.hour * 60 + p.event_start.minute
-                slots.append(Slot(minute, minute, {"event"}, p, "Event"))
-    if mornings_only:
-        slots = [
-            Slot(465, 630, {"see", "do", "buy"}),
-            Slot(555, 675, {"see", "do", "buy"}),
-            Slot(630, 690, {"eat"}, label="Brunch"),
-        ] + [
-            s for s in slots if s.event and s.start < 720
-        ]
-    slots.sort(key=lambda s: (s.start, s.event is None))
-    if day and (
-        (time_rules & {"Weekdays", "Weekends"} == {"Weekdays"} and day.weekday() >= 5)
-        or (time_rules & {"Weekdays", "Weekends"} == {"Weekends"} and day.weekday() < 5)
-    ):
-        slots = []
-    return slots
+        cents = round(prices[event.id] * 100)
+        reserves[group] = min(cents, reserves.get(group, cents))
+    for cents in sorted(reserves.values()):
+        if hold + cents <= progress.budget.remaining:
+            hold += cents
+    return hold
 
 
 def itinerary(stay, places, trip, prefs, first_date, costs):
@@ -338,26 +78,11 @@ def itinerary(stay, places, trip, prefs, first_date, costs):
     weekdays = prefs.builder.labels("ACTIVITY_TIMES", "Days of week")
     earliest = prefs.builder.start_bound("Earliest start", 0)
     latest = prefs.builder.start_bound("Latest start", 1560)
-    duration_bands = time_rules & {"Under 1 hour", "1–2 hours", "Half day", "Full day"}
-    under_one_hour = duration_bands == {"Under 1 hour"}
-    one_to_two_hours = duration_bands == {"1–2 hours"}
-    recreation_duration = set(prefs.builder.labels("ACTIVITIES_RECREATION", "Typical duration"))
+    durations = VisitDuration.from_preferences(prefs.builder, time_rules)
     pace = set(prefs.builder.labels("TRIP_STYLE", "Pace"))
-    transport = set(prefs.builder.labels("TRANSPORTATION", "Getting around"))
-    walking = "Walk" in transport
-    if walking and transport & {"Taxi", "Rideshare", "Rental car", "Private transfer"}:
-        walking = "mixed"
-    extra_buffer = (
-        30
-        if time_rules & {"30-min buffer", "Avoid back-to-back"} or "Relaxed" in pace
-        else 10
-    )
-    strict_hours = bool(
-        set(prefs.builder.labels("ACTIVITY_TIMES"))
-        & {"Hide unknown hours", "Open during my window"}
-        or "open during my window" in prefs.required
-        or "hide unknown hours" in prefs.selected.get("SEARCH_RULES", set())
-    )
+    timing = VisitTiming.from_preferences(prefs, time_rules, pace)
+    walking, strict_hours, extra_buffer = timing.walking, timing.strict_hours, timing.buffer
+    last_day = first_date + timedelta(days=trip.nights) if first_date else None
     allowed, place_scores, place_reviews, place_themes = eligible_places(
         places, trip, prefs
     )
@@ -424,23 +149,7 @@ def itinerary(stay, places, trip, prefs, first_date, costs):
             # Do not let a flexible stop consume the last funds for a requested show.
             hold = 0
             if prefs.wants_events and not slot.event and budget.remaining is not None:
-                # Protect one affordable ticket per outstanding event type across days.
-                reserves = {}
-                for event in tickets:
-                    when = event.event_start
-                    if not day or not day <= when.date() <= first_date + timedelta(days=trip.nights):
-                        continue
-                    minute = when.hour * 60 + when.minute
-                    if when.date() == day and not slot.start <= minute < deadline:
-                        continue
-                    group = event.event_category or "event"
-                    if group in used_themes or event.id in used:
-                        continue
-                    cents = round(prices[event.id] * 100)
-                    reserves[group] = min(cents, reserves.get(group, cents))
-                for cents in sorted(reserves.values()):
-                    if hold + cents <= budget.remaining:
-                        hold += cents
+                hold = ticket_reserve(tickets, prices, trial, day, last_day, slot.start, deadline)
             pending = {g: option for g, option in cheapest.items()
                        if g not in covered_groups and option.id not in used}
             for p in candidates:
@@ -482,26 +191,8 @@ def itinerary(stay, places, trip, prefs, first_date, costs):
                     and "coffee" not in tags
                 ):
                     continue
-                duration = 300 if slot.label == "Beach day" else DURATIONS[p.kind]
-                if not duration_bands and p.kind == "do" and slot.label == "Activity":
-                    if recreation_duration == {"Under 1 hour"}:
-                        duration = 50
-                    elif recreation_duration == {"Half day"}:
-                        duration = 240
-                    elif recreation_duration == {"Full day"}:
-                        duration = 480
-                if under_one_hour and p.kind != "event":
-                    # Short flexible visits can fit three starts in a morning,
-                    # including a relaxed buffer. Never shorten a timed event.
-                    duration = min(50 if p.kind == "eat" else 40, duration)
-                if p.event_end and p.event_start:
-                    duration = ceil((p.event_end - p.event_start).total_seconds() / 60)
-                    if duration <= 0 or (one_to_two_hours and not 60 <= duration <= 120):
-                        continue
-                elif one_to_two_hours:
-                    duration = min(120, max(60, duration))
-                # Fixed events must fit the window without shortening the event.
-                if under_one_hour and duration >= 60:
+                duration = durations.minutes(p, slot.label)
+                if duration is None:
                     continue
                 travel, miles = leg(previous, p, walking)
                 if (
@@ -627,7 +318,7 @@ def itinerary(stay, places, trip, prefs, first_date, costs):
         if trip.mornings_only:
             deadline = min(deadline, 720)
         beach_day = (trip.beach_day and not (arrival or departure) and "beach" not in progress.themes
-                     and "Under 1 hour" not in time_rules and not one_to_two_hours)
+                     and "Under 1 hour" not in time_rules and not durations.one_to_two_hours)
         slots = daily_slots(allowed, day, prefs, pace, time_rules, beach_day, trip.mornings_only)
         if index < arrival_index or (weekdays and day and day.strftime("%A") not in weekdays):
             slots = []
@@ -670,7 +361,7 @@ def itinerary(stay, places, trip, prefs, first_date, costs):
                 retry.append(Slot(max(current, earliest), min(1320, latest), {"see", "do", "buy"}))
             # When breakfast displaced a second morning visit, offer a meal
             # after both outings if the time and return constraints allow it.
-            if under_one_hour and not trip.mornings_only and 660 <= latest <= 720:
+            if durations.short and not trip.mornings_only and 660 <= latest <= 720:
                 if latest >= 690:
                     retry.append(Slot(690, latest, {"eat"}, label="Lunch"))
                 else:
@@ -763,133 +454,3 @@ def itinerary(stay, places, trip, prefs, first_date, costs):
         }
         break
     return days
-
-
-def suggest_meals(plan, places, trip, prefs):
-    """Fit optional meals around the final route without moving or charging any stops."""
-    contacts = []
-    ask = (
-        "Ask provider" in prefs.builder.labels("ACCESSIBILITY", "Evidence")
-        and "Show as needs review" in prefs.builder.labels("SEARCH_RULES")
-        and not prefs.strict
-    )
-    dining, scores, _, tags = eligible_places(
-        [p for p in places if p.kind in DINING], trip, prefs,
-        contacts=contacts if ask else None,
-    )
-    days = plan["itinerary"]
-    stay = plan["accommodation"]
-    contacts.sort(key=lambda row: (-row[2][0], -row[2][1], not row[0].menu,
-                                   distance(row[0].lat, row[0].lon, stay.lat, stay.lon)))
-    diets = prefs.builder.labels("FOOD_DRINK", "Dietary needs")
-    rules = set(prefs.builder.labels("ACTIVITY_TIMES"))
-    weekdays = prefs.builder.labels("ACTIVITY_TIMES", "Days of week")
-    strict = bool(rules & {"Hide unknown hours", "Open during my window"}
-                  or "open during my window" in prefs.required
-                  or "hide unknown hours" in prefs.selected.get("SEARCH_RULES", set()))
-    transport = set(prefs.builder.labels("TRANSPORTATION", "Getting around"))
-    walking = "Walk" in transport
-    if walking and transport & {"Taxi", "Rideshare", "Rental car", "Private transfer"}:
-        walking = "mixed"
-    buffer = 30 if rules & {"30-min buffer", "Avoid back-to-back"} or "Relaxed" in prefs.builder.labels("TRIP_STYLE") else 10
-    cap = prefs.builder.max_leg_miles
-    prices = {p.id: visit_price(p, trip.travelers) for p in dining}
-    budget = VisitBudget(plan["costs"], trip)
-    chosen = set()
-    for d in days:
-        for s in d["stops"]:
-            if s["place"].kind in DINING:
-                chosen.add(normalize(s["place"].name))
-                budget.charge(s["place"], s["estimated_party_price_usd"])
-    # Each period has its own start range, independent of attraction start times.
-    periods = [("Breakfast", 420, 600, 40), ("Lunch", 720, 900, 50), ("Dinner", 1080, 1260, 60)]
-    first = next((i for i, d in enumerate(days) if d.get("arrival")), 0)
-    for i, d in enumerate(days):
-        date = d["date"]
-        if i < first or (date and weekdays and date.strftime("%A") not in weekdays):
-            continue
-        if not daily_slots([], date, prefs, set(), rules):
-            continue
-        ready = (parse_clock(d["arrival"]) + 60) if d.get("arrival") else 360
-        if i and (back := days[i-1].get("return_to_stay")) and "(+" in back["arrive"]:
-            ready = max(ready, parse_clock(back["arrive"].split()[0]) + 480)
-        deadline = parse_clock(d.get("checkout")) if d.get("checkout") else 1440
-        if trip.mornings_only:
-            deadline = min(deadline, 720)
-        visits = list(d["stops"])
-        if d.get("arrival_suggestion"):
-            visits.append(d["arrival_suggestion"])
-        used_today = {normalize(s["place"].name) for s in visits}
-        present = {s["label"] for s in visits if s["place"].kind in DINING}
-        if any(s["label"] == "After check-in" and s["place"].kind == "eat" for s in visits):
-            present.add("Dinner")
-        for label, earliest, latest, duration in periods:
-            if label in present or earliest >= deadline or latest < ready:
-                continue
-            if label == "Breakfast" and "Brunch" in present:
-                continue
-            best = None
-            for p in dining:
-                name = normalize(p.name)
-                if name in used_today or not budget.fits(p, prices[p.id]):
-                    continue
-                if p.kind == "drink" and (label != "Breakfast" or "coffee" not in tags[p.id]):
-                    continue
-                hours = opening_intervals(p, date)
-                if hours == [] or (hours is None and strict):
-                    continue
-                previous, available = stay, ready
-                for following in [*visits, None]:
-                    next_place = following["place"] if following else stay
-                    until = parse_clock(following["start"].split()[0]) if following else deadline
-                    inbound, miles_in = leg(previous, p, walking)
-                    outbound, miles_out = leg(p, next_place, walking)
-                    start = visit_start(available + inbound, duration, latest,
-                                        [(earliest, until - outbound - buffer)], hours)
-                    if start is not None and (not cap or max(miles_in, miles_out) <= cap):
-                        breakfast = label == "Breakfast" and bool(
-                            tags[p.id] & {"coffee", "breakfast", "bakery", "cafe"}
-                            or re.search(r"café|cafe|bakery|coffee|boulangerie", p.name, re.I))
-                        rank = (name not in chosen, hours is not None, breakfast, scores[p.id],
-                                bool(p.menu or p.booking_url or p.website), -inbound - outbound)
-                        if best is None or rank > best[0]:
-                            best = rank, p, start, hours is not None
-                        break
-                    if not following:
-                        break
-                    previous = next_place
-                    available = parse_clock(following["leave"].split()[0])
-                    if available > latest or "(+" in following["leave"]:
-                        break
-            if best:
-                _, p, start, known = best
-                idea = {"label": label, "place": p, "start": clock(start), "end": clock(start + duration),
-                        "estimated_party_price_usd": prices[p.id],
-                        "hours_status": "listed" if known else "confirm_with_venue"}
-                d.setdefault("meal_suggestions", []).append(idea)
-                visits.append({**idea, "leave": clock(start + duration + buffer)})
-                visits.sort(key=lambda s: s["start"])
-                used_today.add(normalize(p.name))
-                chosen.add(normalize(p.name))
-            elif min(latest + duration, deadline) - max(earliest, ready) >= duration:
-                d.setdefault("meal_searches", []).append(label)
-                # A contact is not a recommendation or a scheduled meal. Keep
-                # it separate from matches, outing counts, prices and routing.
-                for venue, link, _, venue_tags in contacts:
-                    name = normalize(venue.name)
-                    if name in used_today or (venue.kind == "drink" and (
-                        label != "Breakfast" or "coffee" not in venue_tags
-                    )):
-                        continue
-                    if cap and leg(stay, venue, walking)[1] > cap:
-                        continue
-                    hours = opening_intervals(venue, date)
-                    if (strict and hours is None) or visit_start(
-                        max(earliest, ready), duration, latest, [(earliest, deadline)], hours
-                    ) is None:
-                        continue
-                    d.setdefault("meal_contacts", {})[label] = {
-                        "name": venue.name, "url": link, "check": diets,
-                    }
-                    used_today.add(name)
-                    break

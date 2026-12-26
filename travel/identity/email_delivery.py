@@ -13,6 +13,12 @@ def send_proof(email, code, purpose, challenge_id):
         raise HTTPException(503, "Email delivery is not configured")
     link = f"{settings.signup_app_url}?challenge_id={challenge_id}" if purpose == "signup" else None
     msg = render_email(settings.smtp_from, email, purpose, code=code, action_url=link)
+    send_message(msg)
+
+
+def send_message(msg):
+    if not settings.smtp_host or not settings.smtp_from:
+        raise HTTPException(503, "Email delivery is not configured")
     try:
         security = settings.smtp_security or ("starttls" if settings.smtp_starttls else "plain")
         if security == "ssl":
@@ -30,6 +36,6 @@ def send_proof(email, code, purpose, challenge_id):
         status = getattr(exc, "smtp_code", None)
         if isinstance(exc, smtplib.SMTPRecipientsRefused) and exc.recipients:
             status = next(iter(exc.recipients.values()))[0]
-        logger.warning("Verification email failed: %s (SMTP status: %s)",
+        logger.warning("Email failed: %s (SMTP status: %s)",
                        type(exc).__name__, status)
         raise HTTPException(503, "Email delivery unavailable") from None

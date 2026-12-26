@@ -4,7 +4,7 @@ from time import time
 
 import pytest
 
-from test_accommodation_planning import place
+from planning_fixtures import place
 from travel.planning import hotel_http, hotel_sites
 from travel.planning.hotel_html import parse_page, rate
 

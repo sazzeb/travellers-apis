@@ -2,7 +2,7 @@ from datetime import datetime
 
 import pytest
 
-from test_accommodation_planning import START, place, post_search  # noqa: F401
+from planning_fixtures import START, place
 from travel.planning import activity_prices as prices
 from travel.planning import stay_details
 from travel.planning.scheduler import opening_intervals
@@ -51,7 +51,7 @@ def test_evening_suggestion_respects_split_hours():
     assert opening_intervals(bistro, START.replace(day=5)) == []
 
 
-def test_small_inventory_is_spread_across_full_days(post_search):  # noqa: F811
+def test_small_inventory_is_spread_across_full_days(post_search):
     rows = [place("Hotel")] + [
         place(f"Visit {i}", "eat" if i % 2 else "see", hours="24/7") for i in range(10)
     ]
@@ -62,7 +62,7 @@ def test_small_inventory_is_spread_across_full_days(post_search):  # noqa: F811
     assert len(names) == len(set(names))
 
 
-def test_late_dinner_protects_later_activity_minimum(post_search):  # noqa: F811
+def test_late_dinner_protects_later_activity_minimum(post_search):
     rows = [place("Stay", checkin="6 p.m."), place("Dinner", "eat", hours="24/7")]
     rows.extend(place(f"Gallery {i}", "see", hours="24/7") for i in range(4))
     (trip,) = post_search(
@@ -96,7 +96,7 @@ def test_menu_card_preserves_item_and_original_amount():
     assert tag == dict(label="Soup 7,50 €", basis="Menu example", source=links[0])
 
 
-def test_three_outings_and_three_meals_are_six_timed_visits(post_search):  # noqa: F811
+def test_three_outings_and_three_meals_are_six_timed_visits(post_search):
     rows = [
         place("Hotel", checkin="21:00"),
         place("Breakfast", "eat", opening_windows={3: [(540, 600)]}),
@@ -125,7 +125,7 @@ def test_three_outings_and_three_meals_are_six_timed_visits(post_search):  # noq
 
 @pytest.mark.parametrize("checkin", ["06:00", "11:00-24:00", "2 pm"])
 def test_early_arrival_excludes_shops_and_dining_then_counts_shops(
-    post_search,  # noqa: F811
+    post_search,
     checkin,
 ):
     rows = [place("Hotel", checkin=checkin)]
@@ -163,7 +163,7 @@ def test_early_arrival_excludes_shops_and_dining_then_counts_shops(
     assert later[-1]["return_to_stay"]["arrive"] <= later[-1]["checkout"]
 
 
-def test_lunch_fits_after_two_short_morning_activities(post_search):  # noqa: F811
+def test_lunch_fits_after_two_short_morning_activities(post_search):
     rows = [
         place("Stay", checkin="19:00"),
         place("Cafe", "eat", hours="Daily 09:00–13:00"),
@@ -193,7 +193,7 @@ def test_lunch_fits_after_two_short_morning_activities(post_search):  # noqa: F8
     assert day["stops"][-1]["start"] <= "12:00"
 
 
-def test_early_arrival_after_latest_start_keeps_real_ideas_separate(post_search):  # noqa: F811
+def test_early_arrival_after_latest_start_keeps_real_ideas_separate(post_search):
     rows = [
         place("Stay", checkin="14:00"),
         place("Mall", "buy"),
@@ -360,7 +360,7 @@ def test_menu_and_image_survive_separate_pages_and_delayed_result(monkeypatch):
     assert not p.photos
 
 
-def test_linked_meals_fill_gaps_without_moving_morning_outings(post_search):  # noqa: F811
+def test_linked_meals_fill_gaps_without_moving_morning_outings(post_search):
     rows = [
         place("Stay", checkin="16:00", checkout="11:00"),
         place("Bakery", "eat", menu=URL + "menu", hours="Daily 07:00–08:30"),
@@ -403,7 +403,7 @@ def test_linked_meals_fill_gaps_without_moving_morning_outings(post_search):  # 
 
 
 @pytest.mark.parametrize("checkin", ["16:00", "19:00"])
-def test_arrival_and_full_days_with_short_visits(post_search, checkin):  # noqa: F811
+def test_arrival_and_full_days_with_short_visits(post_search, checkin):
     rows = [place("hotel", checkin=checkin)] + [
         place(f"Place {i}", "eat" if i % 2 else "see", hours="24/7") for i in range(28)
     ]

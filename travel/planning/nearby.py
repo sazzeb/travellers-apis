@@ -5,10 +5,12 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from travel.search.catalog import catalog
-from travel.search.geography import distance, normalize
+from travel.search.geography import KM_PER_MILE, distance, normalize
 from travel.search.intent import SearchRequest, interpret
+
 from .anchors import compare, in_scope
 from .builder import recover_form_choices
+from .hotel_rooms import room_options
 from .hotel_sites import enrich_shortlist, listed_url, with_cached_sites
 from .inventory import inventory
 from .places import Place
@@ -40,13 +42,13 @@ def candidates(db, request):
     origin = Place.model_validate_json(row[0])
     # Use the country/latitude index, then great-circle distance (including
     # across the date line). Never enlarge the requested radius to fill a list.
-    degrees = request.radius * 1.609344 / 110
+    degrees = request.radius * KM_PER_MILE / 110
     rows = db.execute("""SELECT lat,lon,payload FROM place
         WHERE country=? AND lat BETWEEN ? AND ? AND kind='stay' AND id<>?""",
         (origin.country, origin.lat - degrees, origin.lat + degrees, origin.id))
     found = []
     for lat, lon, payload in rows:
-        miles = distance(origin.lat, origin.lon, lat, lon) / 1.609344
+        miles = distance(origin.lat, origin.lon, lat, lon) / KM_PER_MILE
         if miles > request.radius:
             continue
         stay = Place.model_validate_json(payload)
@@ -101,13 +103,23 @@ def nearby(request: NearbyRequest):
         stay = anchor.stay  # compare removes expired and mismatched supplier quotes
         site = stay.details.get("official_site") or {}
         rating = site.get("rating") or {}
+        # A country allowance can inform the trip budget, never a property's price.
+        priced = anchor.price_basis in {"dated supplier quote", "published guide estimate"}
+        example = None
+        if not priced and trip.nights:
+            example = next(
+                ({"name": room["name"], "rate": room["rate"], "source": room["source"]}
+                 for room in room_options(stay) if room.get("rate") and room.get("source")),
+                None,
+            )
         results.append({
             **stay.model_dump(include={"id", "name", "city", "address", "description", "amenities",
                 "stay_type", "rating_out_of_five", "published_price", "source", "attribution"}),
             "photos": stay.photos[:5],
             "reviews": rating.get("count") or len(stay.reviews),
             "miles": miles[stay.id],
-            "total": anchor.costs["lodging"],
+            "total": anchor.costs["lodging"] if priced and trip.nights else None,
+            "published_room": example,
             "basis": anchor.price_basis,
             "expires_at": stay.quote.expires_at if stay.quote else None,
         })

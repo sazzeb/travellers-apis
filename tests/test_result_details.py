@@ -1,5 +1,5 @@
 from travel.planning import stay_details
-from test_accommodation_planning import place, post_search  # noqa: F401
+from planning_fixtures import place
 
 
 def test_diet_filters_require_one_suitable_item_or_explicit_category(post_search):
@@ -251,7 +251,7 @@ def test_guide_excerpts_do_not_become_verified_room_types():
 
 def test_overnight_exact_match_requires_current_party_quote(post_search):
     from datetime import datetime, timedelta, timezone
-    from test_accommodation_planning import START
+    from planning_fixtures import START
 
     hotel = place("Hotel", description="By the market", rating_out_of_five=4.5, amenities=["Pool"],
                   room_types=["Twin"], reviews=["Quiet"], booking_url="https://example.org/hotel",

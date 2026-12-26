@@ -1,17 +1,18 @@
 """Select unique accommodation anchors before constructing any day plan."""
 
+import re
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-import re
 
-from travel.search.budget import estimate, update_totals
 from travel.search.airports import departure_city
+from travel.search.budget import estimate, update_totals
 from travel.search.catalog import Base
-from travel.search.geography import City, distance, find_city, normalize
+from travel.search.geography import KM_PER_MILE, City, distance, find_city, normalize
 from travel.search.intent import state_names
-from .places import Place
+
 from .locations import city_label, matches_region
+from .places import Place
 from .preferences import canonical
 
 
@@ -53,6 +54,14 @@ def published_room_rate(stay):
 
 
 def in_scope(stay, trip, prefs):
+    if prefs.builder.destination_choices:
+        city = normalize(city_label(stay.city))
+        return any(
+            place.code == stay.country
+            and (not place.city or normalize(place.city) == city)
+            and (not place.region or matches_region(stay, [place.region]))
+            for place in prefs.builder.destination_choices
+        )
     if prefs.builder.cities and normalize(city_label(stay.city)) not in prefs.builder.city_names:
         return False
     regions = {normalize(v) for v in stay.regions}
@@ -96,7 +105,7 @@ def as_base(stay):
 def compare(stay, trip, prefs, first, fares, prices, local_themes, defer_transport_budget=False,
             *, defer_rating=False, rejected=None):
     base = as_base(stay)
-    if not trip.destination and not prefs.builder.cities and any(
+    if not trip.destination and not prefs.builder.cities and not prefs.builder.destination_choices and any(
         distance(o.latitude, o.longitude, stay.lat, stay.lon) < 5
         for o in (departure_city(g.city) for g in trip.origins)
     ):
@@ -272,6 +281,6 @@ def diversified(candidates, limit, miles):
             a
             for a in pool
             if a.stay.id != s.id
-            and distance(s.lat, s.lon, a.stay.lat, a.stay.lon) >= miles * 1.609344
+            and distance(s.lat, s.lon, a.stay.lat, a.stay.lon) >= miles * KM_PER_MILE
         ]
     return chosen

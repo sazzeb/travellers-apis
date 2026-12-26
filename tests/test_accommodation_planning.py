@@ -5,18 +5,14 @@ from threading import Barrier
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from travel.core.settings import settings
-from travel.main import app
 from travel.planning import foursquare, service
-from travel.planning.import_guides import build
-from travel.planning.places import Place
+from planning_fixtures import START, place
 from travel.search.geography import distance
 
 
-START = date(2027, 6, 1)
 COUNTRIES = ["FR", "IT", "DE", "ES", "JP", "KR"]
 
 
@@ -78,24 +74,6 @@ def test_morning_only_includes_the_return_journey(post_search):
     assert idea["itinerary"][-1]["checkout"]=="14:00"
 
 
-def place(identifier, kind="stay", **kwargs):
-    return Place.model_validate(
-        dict(
-            id=identifier,
-            name=identifier,
-            kind=kind,
-            country="FR",
-            city="Example",
-            source="https://example.org/places",
-            attribution="Test inventory",
-            lat=45,
-            lon=2,
-            **({"stay_type": "hotel", "website": "https://hotel.example/"} if kind == "stay" else {}),
-        )
-        | kwargs
-    )
-
-
 def test_guides_resolve_dutch_country_and_mediawiki_region_titles(monkeypatch):
     from travel.planning import import_guides
 
@@ -141,25 +119,6 @@ def test_one_to_two_hours_adjusts_shopping_but_does_not_shorten_events(post_sear
     assert [s["place"]["id"] for s in visits] == ["Market"]
     begin, end = (datetime.strptime(visits[0][key], "%H:%M") for key in ("start", "end"))
     assert end - begin == timedelta(hours=2)
-
-
-@pytest.fixture
-def post_search(tmp_path, monkeypatch, signed_in_traveler):
-    monkeypatch.setattr(settings, "search_data_dir", tmp_path)
-    monkeypatch.setattr(service, "catalog", lambda: ([], {}, None, {}, None))
-    monkeypatch.setattr(service, "signals_for", lambda bases, trip: ({}, "fixture"))
-    client = TestClient(app)
-
-    def post(records, builder, full_response=False, **extras):
-        build(tmp_path / "places.sqlite", records)
-        response = client.post(
-            "/api/v1/trips/search",
-            json={"builder": {"departure_from": "Dallas, TX", **builder}, "live_data": False, **extras},
-        )
-        assert response.status_code == 200, response.text
-        return response.json() if full_response else response.json()["recommendations"]
-
-    return post
 
 
 @pytest.fixture

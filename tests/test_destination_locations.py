@@ -1,11 +1,39 @@
 from fastapi.testclient import TestClient
 
 from travel.main import app
-from test_accommodation_planning import place, post_search  # noqa: F401
+from planning_fixtures import place
 
 
 def locations(code):
     return TestClient(app).get("/api/v1/trips/search/locations", params={"country": code})
+
+
+def test_search_worldwide_towns_and_states():
+    client = TestClient(app)
+    url = "/api/v1/destinations/suggestions"
+    assert client.get(url, params={"q": "H"}).status_code == 422
+    def search(query, offset=0):
+        return client.get(url, params={"q": query, "offset": offset}).json()["places"]
+    assert search("Hou")[0] == {
+        "city": "Houston", "region": "Texas", "code": "US", "label": "Houston, TX (USA)",
+    }
+    assert any(not p["city"] and p["region"] == "Texas" for p in search("texas"))
+    assert any(p["code"] == "BR" for p in search("sao paulo"))
+    assert any(p["code"] == "US" for p in search("Argyle"))
+    assert search("pa", 20) and search("pa", 20) != search("pa")
+
+
+def test_searched_places_match_as_independent_alternatives(post_search):
+    stays = [
+        place("Paris TX", country="US", city="Paris", regions=["Texas"], lat=33.66, lon=-95.56),
+        place("Paris TN", country="US", city="Paris", regions=["Tennessee"], lat=36.3, lon=-88.33),
+        place("Lyon", country="FR", city="Lyon", regions=["Auvergne-Rhône-Alpes"], lat=45.76, lon=4.83),
+    ]
+    query = {"countries": ["US", "FR"], "days": 3, "destination_choices": [
+        {"code": "US", "city": "Paris", "region": "Texas"},
+        {"code": "FR", "city": "", "region": "Auvergne-Rhône-Alpes"},
+    ]}
+    assert {r["id"] for r in post_search(stays, query)} == {"Paris TX", "Lyon"}
 
 
 def test_guest_can_select_locations_but_not_request_a_plan():

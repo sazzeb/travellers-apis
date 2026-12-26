@@ -1,12 +1,14 @@
 """Shared geographic lookup. City coordinates are reference points, not route times."""
+import re
+import unicodedata
 from dataclasses import dataclass
 from functools import lru_cache
 from math import asin, cos, radians, sin, sqrt
 from pathlib import Path
-import re
-import unicodedata
 
 import geonamescache
+
+KM_PER_MILE = 1.609344
 
 
 def normalize(value):

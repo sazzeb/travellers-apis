@@ -11,6 +11,8 @@ from typing import Literal
 import duckdb
 from pydantic import BaseModel, Field, model_validator
 
+from travel.core.settings import settings
+
 
 class Source(StrEnum):
     unesco = "unesco"
@@ -32,8 +34,6 @@ COLUMNS = {
     Source.openstreetmap: {"osm_type": "VARCHAR", "osm_id": "VARCHAR"},
     Source.ticketmaster: {"event_id": "VARCHAR", "day": "DATE"},
 }
-
-from travel.core.settings import settings
 
 STORE = settings.dataset_store
 

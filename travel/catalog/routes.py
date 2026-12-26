@@ -10,12 +10,20 @@ from travel.core.cache import destination_cache
 from travel.core.dependencies import DatabaseSession
 from travel.identity.editor_access import catalog_writer
 from travel.planning.locations import destination_locations
+from travel.planning.suggestions import suggestions
 
 router = APIRouter(prefix="/api/v1/destinations", tags=["Destination catalog"])
 Limit = Annotated[int, Query(ge=1, le=100)]
 
 # Public geography for the pre-login picker, not the protected trip planner.
 router.add_api_route("/locations", destination_locations, methods=["GET"])
+
+
+@router.get("/suggestions")
+def suggest_places(q: Annotated[str, Query(min_length=2, max_length=120)],
+                   offset: Annotated[int, Query(ge=0)] = 0):
+    return suggestions(q, offset)
+
 
 @router.get("", response_model=list[PlaceOut])
 def destinations(db: DatabaseSession, after: Annotated[int, Query(ge=0)] = 0, limit: Limit = 25):

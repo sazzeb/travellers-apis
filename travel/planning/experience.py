@@ -1,11 +1,13 @@
 """Budget-aware scheduling and multiple-choice optimization over actual inventory."""
 
-from math import isfinite
 import re
+from math import isfinite
 from statistics import mean
 
 from travel.search.budget import update_totals
 from travel.search.flights import flight_quality
+
+from .places import DINING, OUTINGS
 from .preferences import canonical
 
 
@@ -31,7 +33,7 @@ def visit_price(place, travelers):
 
 def themes(place):
     tags = {place.kind, *(canonical(x) for x in (*place.tags, *place.amenities))}
-    if place.kind in {"eat", "drink"}:
+    if place.kind in DINING:
         # Use explicit supplier categories, not restaurant names or reviews.
         for label in ("vegan", "vegetarian", "halal", "kosher", "gluten free"):
             if {label + " restaurant", label + " cafe"} & tags:
@@ -72,7 +74,7 @@ def category(place):
         return "lodging"
     if place.kind == "event":
         return "event_tickets_usd"
-    return "meals" if place.kind in {"eat", "drink"} else "activities"
+    return "meals" if place.kind in DINING else "activities"
 
 
 class VisitBudget:
@@ -261,7 +263,7 @@ def spending_breakdown(stops, prefs, costs, chosen):
             key = "nightlife"
         elif place.kind == "buy":
             key = "shopping_visits"
-        elif place.kind in {"eat", "drink"} or "FOOD_DRINK" in groups:
+        elif place.kind in DINING or "FOOD_DRINK" in groups:
             key = "dining"
         else:
             key = next((name for group, name in (("WELLNESS_RELAXATION", "wellness"),
@@ -297,7 +299,7 @@ def score_experience(anchor, days, trip, prefs, fit, costs, chosen):
         components["interests"] = 25 * len(fit["matched_interests"]) / len(prefs.themes)
     if prefs.wants_events:
         components["events"] = 15 * bool(fit["scheduled_events"])
-    for key, kinds in (("dining", {"eat", "drink"}), ("activities", {"do", "see", "buy", "event"})):
+    for key, kinds in (("dining", DINING), ("activities", OUTINGS)):
         values = [quality(p) for p in visits if p.kind in kinds]
         components[key] = 6.5 * mean(values) if values else 0
     flights = [flight_quality(row["flight_offer"]) for row in anchor.costs["routes"] if row.get("flight_offer")]
