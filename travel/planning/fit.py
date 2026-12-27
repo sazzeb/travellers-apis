@@ -30,11 +30,11 @@ def trip_fit(stay, visits, prefs, quoted, evidence):
         "event_requested": prefs.wants_events,
         "missing_stay_fields": missing,
         "lodging_quote_matched": quoted,
-        "map_url": "https://www.google.com/maps/search/?" + urlencode(
-            {"api": 1, "query": f"{stay.lat},{stay.lon}"}),
+        "map_url": "https://www.google.com/maps/search/?"
+        + urlencode({"api": 1, "query": f"{stay.lat},{stay.lon}"}),
         # A search is not a property reservation link or a guarantee of availability.
-        "stay_search_url": "https://www.google.com/travel/hotels?" + urlencode(
-            {"q": f"{stay.name}, {stay.city}, {stay.country}"}),
+        "stay_search_url": "https://www.google.com/travel/hotels?"
+        + urlencode({"q": f"{stay.name}, {stay.city}, {stay.country}"}),
     }
 
 
@@ -50,7 +50,9 @@ def exact_match(plan, nights):
         and (not nights or fit["lodging_quote_matched"])
         and (not fit["event_requested"] or fit["scheduled_events"] > 0)
         and costs["total"] is not None
-        and (costs["budget_limit_usd"] is None or costs["budget_status"] == "within_estimated_budget")
+        and (
+            costs["budget_limit_usd"] is None or costs["budget_status"] == "within_estimated_budget"
+        )
         and len(days) == nights + 1
         and all(day["stops"] for day in days)
     )
@@ -79,9 +81,16 @@ def plan_rank(plan):
         fit["lodging_quote_matched"],
         -len(fit["missing_stay_fields"]),
         bool(plan["accommodation"].photos),
-        sum(len(values) for sections in plan["experience"]["matched_filters"].values()
-            for values in sections.values()),
+        sum(
+            len(values)
+            for sections in plan["experience"]["matched_filters"].values()
+            for values in sections.values()
+        ),
         -len(plan["unconfirmed_preferences"]),
         plan["experience"]["score"],
-        -(costs["compared_amount"] if costs["compared_amount"] is not None else costs["known_minimum_usd"]),
+        -(
+            costs["compared_amount"]
+            if costs["compared_amount"] is not None
+            else costs["known_minimum_usd"]
+        ),
     )

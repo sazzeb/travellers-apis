@@ -1,7 +1,7 @@
 from fastapi.testclient import TestClient
+from planning_fixtures import place
 
 from travel.main import app
-from planning_fixtures import place
 
 
 def locations(code):
@@ -12,10 +12,15 @@ def test_search_worldwide_towns_and_states():
     client = TestClient(app)
     url = "/api/v1/destinations/suggestions"
     assert client.get(url, params={"q": "H"}).status_code == 422
+
     def search(query, offset=0):
         return client.get(url, params={"q": query, "offset": offset}).json()["places"]
+
     assert search("Hou")[0] == {
-        "city": "Houston", "region": "Texas", "code": "US", "label": "Houston, TX (USA)",
+        "city": "Houston",
+        "region": "Texas",
+        "code": "US",
+        "label": "Houston, TX (USA)",
     }
     assert any(not p["city"] and p["region"] == "Texas" for p in search("texas"))
     assert any(p["code"] == "BR" for p in search("sao paulo"))
@@ -27,12 +32,18 @@ def test_searched_places_match_as_independent_alternatives(post_search):
     stays = [
         place("Paris TX", country="US", city="Paris", regions=["Texas"], lat=33.66, lon=-95.56),
         place("Paris TN", country="US", city="Paris", regions=["Tennessee"], lat=36.3, lon=-88.33),
-        place("Lyon", country="FR", city="Lyon", regions=["Auvergne-Rhône-Alpes"], lat=45.76, lon=4.83),
+        place(
+            "Lyon", country="FR", city="Lyon", regions=["Auvergne-Rhône-Alpes"], lat=45.76, lon=4.83
+        ),
     ]
-    query = {"countries": ["US", "FR"], "days": 3, "destination_choices": [
-        {"code": "US", "city": "Paris", "region": "Texas"},
-        {"code": "FR", "city": "", "region": "Auvergne-Rhône-Alpes"},
-    ]}
+    query = {
+        "countries": ["US", "FR"],
+        "days": 3,
+        "destination_choices": [
+            {"code": "US", "city": "Paris", "region": "Texas"},
+            {"code": "FR", "city": "", "region": "Auvergne-Rhône-Alpes"},
+        ],
+    }
     assert {r["id"] for r in post_search(stays, query)} == {"Paris TX", "Lyon"}
 
 
@@ -40,14 +51,20 @@ def test_guest_can_select_locations_but_not_request_a_plan():
     client = TestClient(app)
     response = client.get("/api/v1/destinations/locations", params={"country": "FR"})
     assert response.status_code == 200
-    assert any(city["name"] == "Paris" for region in response.json()["regions"] for city in region["cities"])
+    assert any(
+        city["name"] == "Paris"
+        for region in response.json()["regions"]
+        for city in region["cities"]
+    )
     assert client.get("/api/v1/trips/search/options").status_code == 401
     assert client.post("/api/v1/trips/search", json={}).status_code == 401
 
 
 def test_state_directory_includes_states_without_inventory(post_search):
-    post_search([place("Inn", country="US", city="Denton", regions=["TX"])],
-                {"countries": ["US"], "days": 3})
+    post_search(
+        [place("Inn", country="US", city="Denton", regions=["TX"])],
+        {"countries": ["US"], "days": 3},
+    )
     response = locations("us")
     assert response.status_code == 200
     result = response.json()
@@ -75,14 +92,30 @@ def test_state_and_city_narrow_the_actual_recommendations(post_search):
     ]
     builder = {"countries": ["US"], "regions": ["Texas"], "city": "Paris", "days": 3}
     assert [r["id"] for r in post_search(stays, builder)] == ["Selected"]
-    assert [r["id"] for r in post_search(stays, {**builder, "regions": ["Tennessee"]})] == ["Wrong state"]
+    assert [r["id"] for r in post_search(stays, {**builder, "regions": ["Tennessee"]})] == [
+        "Wrong state"
+    ]
     assert not post_search(stays, {**builder, "regions": ["Alaska"]})
 
 
 def test_multiple_cities_match_any_selected_city_only_in_scope(post_search):
     stays = [
-        place("Paris Inn", country="US", city="Paris (Texas)", regions=["Texas"], lat=33.66, lon=-95.56),
-        place("Dallas Inn", country="US", city="Dallas/Downtown", regions=["TX"], lat=32.78, lon=-96.80),
+        place(
+            "Paris Inn",
+            country="US",
+            city="Paris (Texas)",
+            regions=["Texas"],
+            lat=33.66,
+            lon=-95.56,
+        ),
+        place(
+            "Dallas Inn",
+            country="US",
+            city="Dallas/Downtown",
+            regions=["TX"],
+            lat=32.78,
+            lon=-96.80,
+        ),
         place("Other city", country="US", city="Austin", regions=["TX"]),
         place("Other state", country="US", city="Paris", regions=["Tennessee"]),
         place("Other country", city="Paris", regions=["Île-de-France"]),
@@ -106,6 +139,7 @@ def test_symbol_lookup_is_scoped_to_the_parent_region_and_country():
 
 def test_importer_skips_historical_flags_and_ambiguous_matches():
     import httpx
+
     from travel.planning.import_destination_symbols import lookup
 
     rows = (

@@ -1,4 +1,5 @@
 """Discovery is local to a listed property, not the spaced trip shortlist."""
+
 from datetime import timedelta
 
 from fastapi import HTTPException
@@ -35,17 +36,20 @@ class ReplaceRequest(NearbyRequest):
 
 
 def candidates(db, request):
-    row = db.execute("SELECT payload FROM place WHERE kind='stay' AND id=?",
-                     (request.origin_id,)).fetchone()
+    row = db.execute(
+        "SELECT payload FROM place WHERE kind='stay' AND id=?", (request.origin_id,)
+    ).fetchone()
     if not row:
         raise HTTPException(404, "Stay not found")
     origin = Place.model_validate_json(row[0])
     # Use the country/latitude index, then great-circle distance (including
     # across the date line). Never enlarge the requested radius to fill a list.
     degrees = request.radius * KM_PER_MILE / 110
-    rows = db.execute("""SELECT lat,lon,payload FROM place
+    rows = db.execute(
+        """SELECT lat,lon,payload FROM place
         WHERE country=? AND lat BETWEEN ? AND ? AND kind='stay' AND id<>?""",
-        (origin.country, origin.lat - degrees, origin.lat + degrees, origin.id))
+        (origin.country, origin.lat - degrees, origin.lat + degrees, origin.id),
+    )
     found = []
     for lat, lon, payload in rows:
         miles = distance(origin.lat, origin.lon, lat, lon) / KM_PER_MILE
@@ -57,7 +61,7 @@ def candidates(db, request):
             continue
         if url not in (stay.website, stay.booking_url):
             stay = stay.model_copy(update={"website": url})
-        if normalize(stay.name) == normalize(origin.name) and miles < .05:
+        if normalize(stay.name) == normalize(origin.name) and miles < 0.05:
             continue
         found.append((miles, stay))
     return sorted(found, key=lambda item: (item[0], item[1].id))
@@ -77,7 +81,9 @@ def nearby(request: NearbyRequest):
     miles = {s.id: d for d, s in rows}
 
     def eligible(stay):
-        if (trip.countries and stay.country not in trip.countries) or not in_scope(stay, trip, prefs):
+        if (trip.countries and stay.country not in trip.countries) or not in_scope(
+            stay, trip, prefs
+        ):
             return None
         if stay.details.get("website_status") == "unverified_property":
             return None
@@ -108,24 +114,47 @@ def nearby(request: NearbyRequest):
         example = None
         if not priced and trip.nights:
             example = next(
-                ({"name": room["name"], "rate": room["rate"], "source": room["source"]}
-                 for room in room_options(stay) if room.get("rate") and room.get("source")),
+                (
+                    {"name": room["name"], "rate": room["rate"], "source": room["source"]}
+                    for room in room_options(stay)
+                    if room.get("rate") and room.get("source")
+                ),
                 None,
             )
-        results.append({
-            **stay.model_dump(include={"id", "name", "city", "address", "description", "amenities",
-                "stay_type", "rating_out_of_five", "published_price", "source", "attribution"}),
-            "photos": stay.photos[:5],
-            "reviews": rating.get("count") or len(stay.reviews),
-            "miles": miles[stay.id],
-            "total": anchor.costs["lodging"] if priced and trip.nights else None,
-            "published_room": example,
-            "basis": anchor.price_basis,
-            "expires_at": stay.quote.expires_at if stay.quote else None,
-        })
-    return {"stays": results, "nights": trip.nights, "travelers": trip.travelers,
-            "rooms": trip.rooms or (1 if trip.shared_stay else (trip.travelers + 1) // 2),
-            "start": first, "end": first + timedelta(days=trip.nights) if first else None}
+        results.append(
+            {
+                **stay.model_dump(
+                    include={
+                        "id",
+                        "name",
+                        "city",
+                        "address",
+                        "description",
+                        "amenities",
+                        "stay_type",
+                        "rating_out_of_five",
+                        "published_price",
+                        "source",
+                        "attribution",
+                    }
+                ),
+                "photos": stay.photos[:5],
+                "reviews": rating.get("count") or len(stay.reviews),
+                "miles": miles[stay.id],
+                "total": anchor.costs["lodging"] if priced and trip.nights else None,
+                "published_room": example,
+                "basis": anchor.price_basis,
+                "expires_at": stay.quote.expires_at if stay.quote else None,
+            }
+        )
+    return {
+        "stays": results,
+        "nights": trip.nights,
+        "travelers": trip.travelers,
+        "rooms": trip.rooms or (1 if trip.shared_stay else (trip.travelers + 1) // 2),
+        "start": first,
+        "end": first + timedelta(days=trip.nights) if first else None,
+    }
 
 
 def replace(request: ReplaceRequest) -> DetailedResult:

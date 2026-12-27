@@ -19,7 +19,11 @@ def place(identifier, kind="stay", **kwargs):
             attribution="Test inventory",
             lat=45,
             lon=2,
-            **({"stay_type": "hotel", "website": "https://hotel.example/"} if kind == "stay" else {}),
+            **(
+                {"stay_type": "hotel", "website": "https://hotel.example/"}
+                if kind == "stay"
+                else {}
+            ),
         )
         | kwargs
     )

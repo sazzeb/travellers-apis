@@ -3,8 +3,8 @@ import socket
 from time import time
 
 import pytest
-
 from planning_fixtures import place
+
 from travel.planning import hotel_http, hotel_sites
 from travel.planning.hotel_html import parse_page, rate
 
@@ -24,7 +24,10 @@ def test_us_room_prices_are_scoped_and_exclude_credits_and_illustrations():
     page = parse_page(html, URL, hotel)
     rooms = {r["name"]: r.get("rate") for r in page["rooms"]}
     assert rooms["Double Room"] == {
-        "currency": "USD", "amount": 175.50, "from_price": True, "per_night": True,
+        "currency": "USD",
+        "amount": 175.50,
+        "from_price": True,
+        "per_night": True,
     }
     assert rooms["Single Room"]["amount"] == 99
     assert not rooms.get("Grand Suite")
@@ -35,31 +38,44 @@ def test_us_room_prices_are_scoped_and_exclude_credits_and_illustrations():
     assert rate("$99", "$99 CAD", country="US") is None
     assert not rate("$150", "$150 per night")
     assert rate("$124", "Starting at $124", country="US")["from_price"]
-    assert hotel_sites.clean_rooms({"rooms": [
-        {"name": "Room details"}, {"name": "Executive Suite"}
-    ]})["rooms"] == [{"name": "Executive Suite"}]
+    assert hotel_sites.clean_rooms(
+        {"rooms": [{"name": "Room details"}, {"name": "Executive Suite"}]}
+    )["rooms"] == [{"name": "Executive Suite"}]
 
 
 @pytest.mark.parametrize("expiry", ["invalid", "2020-02-29", "2026-02-31"])
 def test_unusable_specification_dates_do_not_publish_a_price(expiry):
     from travel.planning.hotel_html import room_offer
 
-    assert not room_offer({"priceSpecification": {
-        "price": 140, "priceCurrency": "EUR", "validThrough": expiry}})
+    assert not room_offer(
+        {"priceSpecification": {"price": 140, "priceCurrency": "EUR", "validThrough": expiry}}
+    )
 
 
 def test_split_json_ld_joins_room_evidence_without_borrowing_a_rate():
     nodes = [
         {"@type": "Hotel", "name": STAY.name, "aggregateRating": {"@id": "#score"}},
         {"@type": "AggregateRating", "@id": "#score", "ratingValue": 4.6, "reviewCount": 81},
-        {"@type": "HotelRoom", "name": "Garden Queen", "image": {"@id": "#photo"},
-         "offers": {"@id": "#offer"}},
+        {
+            "@type": "HotelRoom",
+            "name": "Garden Queen",
+            "image": {"@id": "#photo"},
+            "offers": {"@id": "#offer"},
+        },
         {"@type": "ImageObject", "@id": "#photo", "contentUrl": "/garden.jpg"},
         {"@type": "Offer", "@id": "#offer", "priceSpecification": {"@id": "#spec"}},
-        {"@type": "UnitPriceSpecification", "@id": "#spec", "price": 345,
-         "priceCurrency": "PLN", "unitText": "per night"},
-        {"@type": "HotelRoom", "name": "Single Room", "offers": {
-            "price": 120, "priceCurrency": "EUR", "validFrom": "2099-01-01"}},
+        {
+            "@type": "UnitPriceSpecification",
+            "@id": "#spec",
+            "price": 345,
+            "priceCurrency": "PLN",
+            "unitText": "per night",
+        },
+        {
+            "@type": "HotelRoom",
+            "name": "Single Room",
+            "offers": {"price": 120, "priceCurrency": "EUR", "validFrom": "2099-01-01"},
+        },
     ]
     html = "".join(f'<script type="application/ld+json">{json.dumps(n)}</script>' for n in nodes)
     page = parse_page(html, URL, STAY)
@@ -71,12 +87,16 @@ def test_split_json_ld_joins_room_evidence_without_borrowing_a_rate():
 
 
 def test_explicit_nightly_table_and_scoped_suite_not_navigation():
-    page = parse_page("""<table><tr><th>Rooms</th><th>PLN / night</th></tr>
+    page = parse_page(
+        """<table><tr><th>Rooms</th><th>PLN / night</th></tr>
         <tr><td>Double Room</td><td>525</td></tr>
         <tr><td>Single Room</td><td>120–190</td></tr></table>
         <article><h3>Suites</h3><img src="/suite.jpg"><p>Separate living and sleeping areas.</p>
         <span class="price">From €725</span><a href="/suites">Details</a></article>
-        <article><h3>Rooms and availability</h3><img src="/hall.jpg"></article>""", URL, STAY)
+        <article><h3>Rooms and availability</h3><img src="/hall.jpg"></article>""",
+        URL,
+        STAY,
+    )
     rooms = {r["name"]: r for r in hotel_sites.merge_pages([page])["rooms"]}
     assert set(rooms) == {"Double Room", "Suites"}
     assert rooms["Double Room"]["rate"]["amount"] == 525
@@ -93,14 +113,9 @@ def test_scoped_metadata_and_dated_search_are_not_property_prices():
       <a href="https://reserve.example/select?hotelCodes=H&amp;productCode=Q&amp;dateIn=2020-01-01&amp;lengthOfStayValue=2&amp;product%5B0%5D%5BadultNumber%5D=4&amp;token=secret">Check rates</a></li></ul>
       <p>Parking €20 per night</p>"""
     lake, queen = hotel_sites.merge_pages([parse_page(html, URL, STAY)])["rooms"]
-    assert lake["rate"] == dict(
-        amount=195.5, currency="EUR", per_night=True, from_price=False
-    )
+    assert lake["rate"] == dict(amount=195.5, currency="EUR", per_night=True, from_price=False)
     assert queen["image"] == URL + "queen.jpg" and not queen.get("rate")
-    assert (
-        queen["rate_search"]
-        == "https://reserve.example/select?hotelCodes=H&productCode=Q"
-    )
+    assert queen["rate_search"] == "https://reserve.example/select?hotelCodes=H&productCode=Q"
     assert queen["link"] == URL + "rooms/queen"
 
 
@@ -143,9 +158,7 @@ def test_linked_offers_use_only_their_room_and_preserve_qualifiers():
         },
     ]
     page = parse_page(
-        '<script type="application/ld+json">'
-        + json.dumps({"@graph": graph})
-        + "</script>",
+        '<script type="application/ld+json">' + json.dumps({"@graph": graph}) + "</script>",
         URL,
         STAY,
     )
@@ -196,9 +209,7 @@ def test_room_index_can_lead_to_tariff_page(monkeypatch):
         URL
         + "tariffs": "<table><tr><th>Room</th><th>Per night</th></tr><tr><td>Lake Suite</td><td>€155</td></tr></table>",
     }
-    monkeypatch.setattr(
-        hotel_http.Site, "get", lambda self, url, **kw: (url, pages[url].encode())
-    )
+    monkeypatch.setattr(hotel_http.Site, "get", lambda self, url, **kw: (url, pages[url].encode()))
     data = hotel_sites.crawl_site(STAY, URL, 5, alternate=False)
     (room,) = data["rooms"]
     assert room["image"] == URL + "lake.jpg" and room["rate"]["amount"] == 155
@@ -230,11 +241,7 @@ def test_data_attributes_and_dataset_only_prices():
         }
     )
     (item,) = hotel_sites.room_options(inventory)
-    assert (
-        item["image"] == URL + "bed.jpg"
-        and item["guests"] == 2
-        and item["rate"]["per_night"]
-    )
+    assert item["image"] == URL + "bed.jpg" and item["guests"] == 2 and item["rate"]["per_night"]
 
 
 def test_gallery_and_iseo_style_room_cards():
@@ -257,15 +264,11 @@ def test_gallery_and_iseo_style_room_cards():
     )
     site = hotel_sites.merge_pages([page, page])
     double, triple = site["rooms"]
-    assert double["rate"] == dict(
-        currency="EUR", amount=130, per_night=False, from_price=True
-    )
+    assert double["rate"] == dict(currency="EUR", amount=130, per_night=False, from_price=True)
     assert double["image"] == URL + "bed.jpg" and double["link"] == URL + "double"
     assert not triple.get("rate") and triple["image"] == URL + "triple.jpg"
     assert site["services"][0]["name"] == "Breakfast"
-    assert site["photos"][:4] == [
-        URL + x + ".jpg" for x in ["lake", "bed", "breakfast", "triple"]
-    ]
+    assert site["photos"][:4] == [URL + x + ".jpg" for x in ["lake", "bed", "breakfast", "triple"]]
     assert page["booking"] == URL + "booking/en/"
     assert all("elsewhere" not in href for _, href in page["links"])
     assert not any("logo" in url for url in site["photos"])
@@ -320,11 +323,7 @@ def test_structured_rating_occupancy_and_offer_are_not_a_quote():
             },
         },
     }
-    html = (
-        '<script type="application/ld+json">'
-        + json.dumps({"@graph": [hotel]})
-        + "</script>"
-    )
+    html = '<script type="application/ld+json">' + json.dumps({"@graph": [hotel]}) + "</script>"
     data = hotel_sites.merge_pages([parse_page(html, URL, STAY)])
     enriched = hotel_sites.merge(STAY, data)
     site = enriched.details["official_site"]
@@ -339,9 +338,7 @@ def test_structured_rating_occupancy_and_offer_are_not_a_quote():
     assert "nightly_basis" not in hotel_sites.missing(enriched)
     assert "supplier_quote" in hotel_sites.missing(enriched)
     assert not STAY.photos
-    other = place(
-        "Other Hotel", website=URL, rating_out_of_five=4.9, booking_url=URL + "supplier"
-    )
+    other = place("Other Hotel", website=URL, rating_out_of_five=4.9, booking_url=URL + "supplier")
     assert "rating" not in parse_page(html, URL, other)
     assert not parse_page(html, URL, other)["rooms"]
     merged = hotel_sites.merge(other, data)
@@ -412,13 +409,9 @@ def test_room_cards_with_nested_and_sibling_prices():
     )
     suite, simple = page["rooms"]
     assert suite["image"] == URL + "suite.jpg"
-    assert suite["rate"] == dict(
-        amount=125, currency="EUR", per_night=True, from_price=True
-    )
+    assert suite["rate"] == dict(amount=125, currency="EUR", per_night=True, from_price=True)
     assert simple["name"] == "Chambre Simple"
-    assert simple["rate"] == dict(
-        amount=43, currency="EUR", per_night=True, from_price=True
-    )
+    assert simple["rate"] == dict(amount=43, currency="EUR", per_night=True, from_price=True)
 
 
 def test_audit_counts_partial_room_data_and_unavailable_sites(tmp_path, monkeypatch):
@@ -453,6 +446,7 @@ def test_audit_counts_partial_room_data_and_unavailable_sites(tmp_path, monkeypa
 
 def test_bulk_size_is_only_available_for_offline_audits():
     from pydantic import ValidationError
+
     from travel.planning.hotel_audit import sample
     from travel.planning.service import _plan
     from travel.search.intent import SearchRequest
@@ -500,28 +494,21 @@ def test_no_off_site_or_private_requests(monkeypatch):
 
 
 def test_expiry_and_offline_cache(monkeypatch, tmp_path):
-    monkeypatch.setattr(
-        hotel_sites, "cache_path", lambda s: tmp_path / (s.id + ".json")
-    )
+    monkeypatch.setattr(hotel_sites, "cache_path", lambda s: tmp_path / (s.id + ".json"))
     page = parse_page('<img src="facade.jpg">', URL, STAY)
     monkeypatch.setattr(
         hotel_sites, "crawl", lambda s, seconds, **kwargs: hotel_sites.merge_pages([page])
     )
     data = hotel_sites.collect(STAY, 1)
-    monkeypatch.setattr(
-        hotel_sites, "collect", lambda *args: pytest.fail("unexpected network")
-    )
-    assert hotel_sites.enrich_shortlist([STAY], live=False)[0].photos == [
-        URL + "facade.jpg"
-    ]
-    hotel_sites.cache_path(STAY).write_text(
-        json.dumps(dict(data, timestamp=time() - 86500))
-    )
+    monkeypatch.setattr(hotel_sites, "collect", lambda *args: pytest.fail("unexpected network"))
+    assert hotel_sites.enrich_shortlist([STAY], live=False)[0].photos == [URL + "facade.jpg"]
+    hotel_sites.cache_path(STAY).write_text(json.dumps(dict(data, timestamp=time() - 86500)))
     assert hotel_sites.enrich_shortlist([STAY], live=False) == [STAY]
 
 
 def test_slow_tariff_keeps_verified_preview_and_completes_once(monkeypatch, tmp_path):
     from threading import Event
+
     from travel.planning.import_guides import build
 
     monkeypatch.setattr(hotel_sites.settings, "search_data_dir", tmp_path)
@@ -531,7 +518,9 @@ def test_slow_tariff_keeps_verified_preview_and_completes_once(monkeypatch, tmp_
 
     def crawl(stay, seconds, *, progress):
         calls.append(stay.id)
-        preview = parse_page('<article><h3>Lake Suite</h3><img src="/lake.jpg"></article>', URL, stay)
+        preview = parse_page(
+            '<article><h3>Lake Suite</h3><img src="/lake.jpg"></article>', URL, stay
+        )
         progress(hotel_sites.merge_pages([preview]))
         published.set()
         release.wait(3)
@@ -546,7 +535,7 @@ def test_slow_tariff_keeps_verified_preview_and_completes_once(monkeypatch, tmp_
     monkeypatch.setattr(hotel_sites, "wait", wait_preview)
     try:
         for _ in range(2):
-            row, = hotel_sites.enrich_shortlist([STAY], live=True)
+            (row,) = hotel_sites.enrich_shortlist([STAY], live=True)
             assert row.details["room_refresh_pending"]
             assert row.details["official_site"]["checked_at"]
             assert row.details["official_site"]["rooms"][0]["image"] == URL + "lake.jpg"
@@ -575,12 +564,8 @@ def test_step_free_requires_positive_entrance_evidence():
 
 
 def test_all_ten_stays_are_checked_even_when_they_share_a_domain(monkeypatch, tmp_path):
-    hotels = [
-        place(str(i), website=f"https://chain.example/hotel/{i}") for i in range(10)
-    ]
-    monkeypatch.setattr(
-        hotel_sites, "cache_path", lambda s: tmp_path / (s.id + ".json")
-    )
+    hotels = [place(str(i), website=f"https://chain.example/hotel/{i}") for i in range(10)]
+    monkeypatch.setattr(hotel_sites, "cache_path", lambda s: tmp_path / (s.id + ".json"))
     visited = []
 
     def fetch(stay, seconds, **kwargs):
@@ -603,16 +588,12 @@ def test_all_ten_stays_are_checked_even_when_they_share_a_domain(monkeypatch, tm
     assert len(visited) == 10
 
 
-def test_new_domain_automatic_cache_survives_failure_without_stale_offers(
-    monkeypatch, tmp_path
-):
+def test_new_domain_automatic_cache_survives_failure_without_stale_offers(monkeypatch, tmp_path):
     monkeypatch.setattr(hotel_sites.settings, "search_data_dir", tmp_path)
     start = time()
     now = [start]
     monkeypatch.setattr(hotel_sites, "time", lambda: now[0])
-    hotel = place(
-        "never-listed", name="Northwind Hotel", website="https://northwind.example/"
-    )
+    hotel = place("never-listed", name="Northwind Hotel", website="https://northwind.example/")
 
     def get(client, url, robots):
         if now[0] != start:
@@ -642,9 +623,7 @@ def test_new_domain_automatic_cache_survives_failure_without_stale_offers(
     assert not hotel_sites.cached(hotel.model_copy(update={"website": URL}))
     now[0] += 29 * 86400
     (expired,) = hotel_sites.enrich_shortlist([hotel], live=True)
-    assert (
-        not expired.photos and expired.details["website_status"] == "access_restricted"
-    )
+    assert not expired.photos and expired.details["website_status"] == "access_restricted"
 
 
 def test_new_contact_redirect_requires_new_robots_and_property_location(monkeypatch):
@@ -672,9 +651,7 @@ def test_new_contact_redirect_requires_new_robots_and_property_location(monkeypa
 
 
 @pytest.mark.parametrize("kind", ["provider", "email", "wikidata"])
-def test_new_hotel_can_discover_second_contact_on_first_search(
-    monkeypatch, tmp_path, kind
-):
+def test_new_hotel_can_discover_second_contact_on_first_search(monkeypatch, tmp_path, kind):
     monkeypatch.setattr(hotel_sites.settings, "search_data_dir", tmp_path)
     alternate = "https://northwind.example/"
     details = {
@@ -694,9 +671,7 @@ def test_new_hotel_can_discover_second_contact_on_first_search(
         return hotel_http.httpx.Response(
             200,
             request=hotel_http.httpx.Request("GET", url),
-            json={
-                "claims": {"P856": [{"mainsnak": {"datavalue": {"value": alternate}}}]}
-            },
+            json={"claims": {"P856": [{"mainsnak": {"datavalue": {"value": alternate}}}]}},
         )
 
     monkeypatch.setattr(hotel_sites.httpx, "get", lookup)
@@ -714,17 +689,13 @@ def test_new_hotel_can_discover_second_contact_on_first_search(
 
     monkeypatch.setattr(hotel_http.Site, "_get", get)
     (result,) = hotel_sites.enrich_shortlist([hotel], live=True)
-    assert result.photos == [alternate + "suite.jpg"] and result.room_types == [
-        "Superior Suite"
-    ]
+    assert result.photos == [alternate + "suite.jpg"] and result.room_types == ["Superior Suite"]
     assert result.details["official_site"]["sources"] == [alternate]
 
 
 def test_redirected_contact_and_bad_media_are_not_misrepresented():
     assert (
-        hotel_http.absolute(
-            "http://www.\u00adhotel.example", "http://www.\u00adhotel.example"
-        )
+        hotel_http.absolute("http://www.\u00adhotel.example", "http://www.\u00adhotel.example")
         == "http://www.hotel.example"
     )
     page = parse_page(
@@ -774,14 +745,10 @@ def test_room_sitemap_is_scoped_to_matching_single_property():
     )
     assert hotel_sites.sitemap_rooms(client, {"source": root}) == []
     assert (
-        hotel_sites.sitemap_rooms(
-            client, {"source": root + "hotels/123", "matched_hotel": True}
-        )
+        hotel_sites.sitemap_rooms(client, {"source": root + "hotels/123", "matched_hotel": True})
         == []
     )
-    assert hotel_sites.sitemap_rooms(
-        client, {"source": root, "matched_hotel": True}
-    ) == [(2, room)]
+    assert hotel_sites.sitemap_rooms(client, {"source": root, "matched_hotel": True}) == [(2, room)]
 
 
 def test_split_links_preserve_room_photos_and_ignore_stale_booking_dates():
@@ -796,12 +763,8 @@ def test_split_links_preserve_room_photos_and_ignore_stale_booking_dates():
         URL,
         STAY,
     )
-    queen, twin, lake = hotel_sites.clean_rooms(hotel_sites.merge_pages([page]))[
-        "rooms"
-    ]
-    assert (
-        queen["link"] == URL + "rooms/queen" and queen["description"] == "Quiet garden."
-    )
+    queen, twin, lake = hotel_sites.clean_rooms(hotel_sites.merge_pages([page]))["rooms"]
+    assert queen["link"] == URL + "rooms/queen" and queen["description"] == "Quiet garden."
     assert queen["image"] == twin["image"] == URL + "garden.jpg"
     assert not queen.get("rate") and not twin.get("rate")
     assert lake["image"] == URL + "lake.jpg" and lake["rate"]["amount"] == 190
@@ -823,9 +786,7 @@ def test_room_price_qualifiers_survive_duplicate_offer_but_not_conflicting_amoun
     for pages in ([listing, detail], [detail, listing]):
         (room,) = hotel_sites.merge_pages(pages)["rooms"]
         assert room["image"] == URL + "double.jpg"
-        assert room["rate"] == dict(
-            amount=73, currency="EUR", per_night=True, from_price=True
-        )
+        assert room["rate"] == dict(amount=73, currency="EUR", per_night=True, from_price=True)
     detail["rooms"][0]["rate"]["amount"] = 97
     assert not hotel_sites.merge_pages([listing, detail])["rooms"][0].get("rate")
 
@@ -897,9 +858,7 @@ def test_property_gallery_uses_only_exact_linked_category(monkeypatch):
             result = {
                 "entities": {
                     "Q999": {
-                        "sitelinks": {
-                            "commonswiki": {"title": "Category:Northwind Bay Hotel"}
-                        }
+                        "sitelinks": {"commonswiki": {"title": "Category:Northwind Bay Hotel"}}
                     }
                 }
             }

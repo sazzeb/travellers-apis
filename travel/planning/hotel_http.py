@@ -3,7 +3,7 @@
 import ipaddress
 import socket
 from time import monotonic, sleep
-from urllib.parse import urljoin, urlsplit, urldefrag
+from urllib.parse import urldefrag, urljoin, urlsplit
 from urllib.robotparser import RobotFileParser
 
 import httpx
@@ -20,9 +20,7 @@ def absolute(base, value):
         return None
     try:
         # Guide links sometimes contain invisible line-break hints in hostnames.
-        url = urldefrag(
-            urljoin(base.replace("\xad", ""), value.strip().replace("\xad", ""))
-        ).url
+        url = urldefrag(urljoin(base.replace("\xad", ""), value.strip().replace("\xad", ""))).url
         parsed = urlsplit(url)
         if (
             parsed.scheme not in ("http", "https")
@@ -34,11 +32,7 @@ def absolute(base, value):
         ):
             return None
         host = parsed.hostname.lower().rstrip(".")
-        if (
-            host.endswith((".local", ".localhost", ".internal"))
-            or "." not in host
-            or "%" in host
-        ):
+        if host.endswith((".local", ".localhost", ".internal")) or "." not in host or "%" in host:
             return None
         try:
             address = ipaddress.ip_address(host)
@@ -61,9 +55,7 @@ def public_address(host, port):
         ipaddress.ip_address(r[4][0])
         for r in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     ]
-    if not addresses or any(
-        not a.is_global or a.is_multicast or a.is_reserved for a in addresses
-    ):
+    if not addresses or any(not a.is_global or a.is_multicast or a.is_reserved for a in addresses):
         raise ValueError("Non-public host")
     return str(min(addresses, key=lambda addr: addr.version))
 
@@ -128,9 +120,7 @@ class Site:
                 root = urljoin(url, "/robots.txt")
                 if root not in self.robots:
                     rules = RobotFileParser()
-                    rules.parse(
-                        self.get(root, True)[1].decode("utf-8", "replace").splitlines()
-                    )
+                    rules.parse(self.get(root, True)[1].decode("utf-8", "replace").splitlines())
                     self.robots[root] = rules
                 rules = self.robots[root]
                 if not rules.can_fetch(AGENT, url):
@@ -148,9 +138,7 @@ class Site:
             if robots and status in (404, 410):
                 return url, b""
             if status not in (301, 302, 303, 307, 308):
-                raise ValueError(
-                    f"HTTP {status}" + (" on robots.txt" if robots else "")
-                )
+                raise ValueError(f"HTTP {status}" + (" on robots.txt" if robots else ""))
             url = absolute(url, body)
             # Only the initial contact URL may move to a new official domain.
             # Start with that domain's robots rules; never follow off-site links

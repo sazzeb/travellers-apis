@@ -31,9 +31,7 @@ def published_room_rate(stay):
     """Use explicitly USD, per-night hotel prices only. Do not parse a deposit, a per-person rate or a 'from' offer."""
     if stay.stay_type not in {"hotel", "boutique hotel"}:
         return None
-    currency = (
-        r"(?:USD\s*|US\$\s*|\$\s*)" if stay.country == "US" else r"(?:USD\s*|US\$\s*)"
-    )
+    currency = r"(?:USD\s*|US\$\s*|\$\s*)" if stay.country == "US" else r"(?:USD\s*|US\$\s*)"
     amount = r"(\d{1,5}(?:\.\d{1,2})?)"
     pattern = (
         currency
@@ -66,9 +64,7 @@ def in_scope(stay, trip, prefs):
         return False
     regions = {normalize(v) for v in stay.regions}
     states = {state_names().get(region, region.upper()) for region in regions}
-    if trip.us_states and (
-        stay.country != "US" or not states.intersection(trip.us_states)
-    ):
+    if trip.us_states and (stay.country != "US" or not states.intersection(trip.us_states)):
         return False
     if prefs.builder.regions and not matches_region(stay, prefs.builder.regions):
         return False
@@ -91,23 +87,35 @@ def as_base(stay):
     city = find_city(f"{label}, {stay.country}")
     if not city or distance(city.latitude, city.longitude, stay.lat, stay.lon) > 100:
         state = next(
-            (
-                state_names()[normalize(r)]
-                for r in stay.regions
-                if normalize(r) in state_names()
-            ),
+            (state_names()[normalize(r)] for r in stay.regions if normalize(r) in state_names()),
             "",
         )
         city = City(label, stay.country, state, stay.lat, stay.lon)
     return Base(stay.id, stay.city, city, stay.lat, stay.lon)
 
 
-def compare(stay, trip, prefs, first, fares, prices, local_themes, defer_transport_budget=False,
-            *, defer_rating=False, rejected=None):
+def compare(
+    stay,
+    trip,
+    prefs,
+    first,
+    fares,
+    prices,
+    local_themes,
+    defer_transport_budget=False,
+    *,
+    defer_rating=False,
+    rejected=None,
+):
     base = as_base(stay)
-    if not trip.destination and not prefs.builder.cities and not prefs.builder.destination_choices and any(
-        distance(o.latitude, o.longitude, stay.lat, stay.lon) < 5
-        for o in (departure_city(g.city) for g in trip.origins)
+    if (
+        not trip.destination
+        and not prefs.builder.cities
+        and not prefs.builder.destination_choices
+        and any(
+            distance(o.latitude, o.longitude, stay.lat, stay.lon) < 5
+            for o in (departure_city(g.city) for g in trip.origins)
+        )
     ):
         return None
     matched, unknown = {}, set()
@@ -125,9 +133,7 @@ def compare(stay, trip, prefs, first, fares, prices, local_themes, defer_transpo
         if (
             amenity in prefs.facilities
             and re.search(pattern, description)
-            and not re.search(
-                r"\b(?:not|no|without)\b.{0,30}(?:" + pattern + ")", description
-            )
+            and not re.search(r"\b(?:not|no|without)\b.{0,30}(?:" + pattern + ")", description)
         ):
             matched[amenity] = "Mentioned in the guide; confirm with the property"
     if prefs.excluded & (actual | {canonical(t) for t in stay.tags}):
@@ -159,10 +165,10 @@ def compare(stay, trip, prefs, first, fares, prices, local_themes, defer_transpo
             matched[amenity] = "Supplier-listed lodging amenity"
         else:
             unknown.add(amenity)
-    if ("verified access only" in prefs.selected.get("SEARCH_RULES", set())
-        or "Verified details only" in prefs.builder.labels("ACCESSIBILITY")) and (
-        unknown & prefs.selected.get("ACCESSIBILITY", set())
-    ):
+    if (
+        "verified access only" in prefs.selected.get("SEARCH_RULES", set())
+        or "Verified details only" in prefs.builder.labels("ACCESSIBILITY")
+    ) and (unknown & prefs.selected.get("ACCESSIBILITY", set())):
         return None
 
     quote = stay.quote
@@ -194,13 +200,12 @@ def compare(stay, trip, prefs, first, fares, prices, local_themes, defer_transpo
             basis = "published guide estimate"
         if trip.hotel_cap_usd or "include fees" in prefs.required:
             unknown.add("dated lodging price")
-    costs, hours, rank = estimate(
-        base, pricing_trip, fares, prices.get(stay.country, 1)
-    )
+    costs, hours, rank = estimate(base, pricing_trip, fares, prices.get(stay.country, 1))
     if prefs.builder.purchase_allowance:
         costs["shopping_allowance_usd"] = prefs.builder.purchase_allowance
         costs["subtotal_excluding_transport"] = round(
-            costs["subtotal_excluding_transport"] + prefs.builder.purchase_allowance, 2)
+            costs["subtotal_excluding_transport"] + prefs.builder.purchase_allowance, 2
+        )
         update_totals(costs, trip)
     if trip.drive_hours and (hours is None or hours > trip.drive_hours):
         return None
@@ -215,9 +220,14 @@ def compare(stay, trip, prefs, first, fares, prices, local_themes, defer_transpo
         unknown.add("open during my window")
     if prefs.strict and unknown and not (defer_rating and unknown == {"rating"}):
         return None
-    if prefs.builder.require_complete_stay and not defer_rating and not (
-        stay.rating_out_of_five is not None and (use_quote or stay.booking_url)
-        and len(set(stay.photos)) >= 2
+    if (
+        prefs.builder.require_complete_stay
+        and not defer_rating
+        and not (
+            stay.rating_out_of_five is not None
+            and (use_quote or stay.booking_url)
+            and len(set(stay.photos)) >= 2
+        )
     ):
         return None
     near = local_themes.get(stay.id, set())
@@ -225,25 +235,38 @@ def compare(stay, trip, prefs, first, fares, prices, local_themes, defer_transpo
     priority = (
         costs["budget_status"] != "over_estimated_budget",
         costs["budget_status"] == "within_estimated_budget",
-        not trip.hotel_cap_usd
-        or costs["nightly_allowance_per_unit"] <= trip.hotel_cap_usd,
+        not trip.hotel_cap_usd or costs["nightly_allowance_per_unit"] <= trip.hotel_cap_usd,
         -len(unknown),
         fit,
     )
     # Surface documented stays for review, without overriding the budget or
     # displacing a stronger match on required amenities.
     if prefs.builder.include_alternatives:
-        quality = sum((bool(stay.photos), bool(stay.description), bool(stay.address),
-                       bool(stay.website or stay.booking_url), bool(stay.room_types),
-                       bool(stay.reviews), stay.rating_out_of_five is not None, use_quote))
+        quality = sum(
+            (
+                bool(stay.photos),
+                bool(stay.description),
+                bool(stay.address),
+                bool(stay.website or stay.booking_url),
+                bool(stay.room_types),
+                bool(stay.reviews),
+                stay.rating_out_of_five is not None,
+                use_quote,
+            )
+        )
         priority = (*priority[:-1], fit + min(2, quality / 3), quality)
     score = (
         priority,
         len(matched),
         -(costs["over_by"] or 0),
         use_quote,
-        sum((bool(use_quote or stay.booking_url), stay.rating_out_of_five is not None,
-             len(set(stay.photos)) >= 2)),
+        sum(
+            (
+                bool(use_quote or stay.booking_url),
+                stay.rating_out_of_five is not None,
+                len(set(stay.photos)) >= 2,
+            )
+        ),
         stay.rating_out_of_five or 0,
         bool(stay.photos),
         rank if rank is not None else -100,

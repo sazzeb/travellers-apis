@@ -1,4 +1,5 @@
 """Scheduled passenger airports from the public-domain OurAirports airports.csv."""
+
 import csv
 from functools import lru_cache
 from pathlib import Path
@@ -35,5 +36,10 @@ def departure_city(value):
     municipality = row["city"].split(" (")[0]
     if value.upper() == "DFW":
         municipality = "Dallas"
-    return City(municipality or row["name"], row["country"], row["region"].split("-")[-1],
-                float(row["lat"]), float(row["lon"]))
+    return City(
+        municipality or row["name"],
+        row["country"],
+        row["region"].split("-")[-1],
+        float(row["lat"]),
+        float(row["lon"]),
+    )

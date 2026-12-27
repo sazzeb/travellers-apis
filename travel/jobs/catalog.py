@@ -1,18 +1,26 @@
 """Background catalog analysis. Only trusted operators publish to this broker."""
+
 from celery import Celery
+
 from travel.core.settings import settings
 
 worker = Celery("travel", broker=str(settings.broker_url))
-worker.conf.update(accept_content=["json"], task_serializer="json", task_ignore_result=True,
-                   broker_connection_retry_on_startup=True)
+worker.conf.update(
+    accept_content=["json"],
+    task_serializer="json",
+    task_ignore_result=True,
+    broker_connection_retry_on_startup=True,
+)
 
 
 @worker.task(name="travel.profile_catalog")
 def profile_catalog():
     import logging
+
     import duckdb
     import polars as pl
     from sqlalchemy import select
+
     from travel.db import Destination, engine
 
     # Stream batches rather than materializing the entire catalog in memory.

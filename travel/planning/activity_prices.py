@@ -144,9 +144,7 @@ def fetch_details(p):
     deadline = monotonic() + 7
     urls = venue_urls(p)
     visited = set()
-    for url in dict.fromkeys(
-        [u.replace("http://", "https://", 1) for u in urls] + urls
-    ):
+    for url in dict.fromkeys([u.replace("http://", "https://", 1) for u in urls] + urls):
         if monotonic() >= deadline:
             break
         address = url.split("://", 1)[-1]
@@ -161,9 +159,7 @@ def fetch_details(p):
                 if key(p.name) not in key(title):
                     continue
             visited.add(address)
-            links = read(
-                html, final, address == (link(p.menu) or "").split("://", 1)[-1]
-            )
+            links = read(html, final, address == (link(p.menu) or "").split("://", 1)[-1])
             if result["photos"] and (result.get("price_tag") or p.kind == "buy"):
                 return result
             for href in links[:2]:
@@ -228,14 +224,8 @@ def activity_updates(tokens: list[str]):
     """Only read opaque jobs already started by the planner. Never fetch client URLs."""
     requested = set(tokens[:240])
     with _lock:
-        jobs = {
-            t: f
-            for expiry, t, f in _cache.values()
-            if t in requested and expiry > monotonic()
-        }
-    return {
-        t: ({} if f.exception() else f.result()) for t, f in jobs.items() if f.done()
-    }
+        jobs = {t: f for expiry, t, f in _cache.values() if t in requested and expiry > monotonic()}
+    return {t: ({} if f.exception() else f.result()) for t, f in jobs.items() if f.done()}
 
 
 def apply_details(stop, result):
@@ -282,18 +272,13 @@ def enrich_prices(plans, live, seconds=4):
                 continue
             p = stop["place"]
             if p.kind != "buy":
-                stop["price_tag"] = inventory_tag(
-                    p, stop.get("estimated_party_price_usd")
-                )
+                stop["price_tag"] = inventory_tag(p, stop.get("estimated_party_price_usd"))
             if (
                 live
                 and (venue_urls(p) or can_use_commons(p))
                 and (
                     not p.photos
-                    or (
-                        p.kind != "buy"
-                        and stop["price_tag"]["basis"] != "Party estimate"
-                    )
+                    or (p.kind != "buy" and stop["price_tag"]["basis"] != "Party estimate")
                 )
             ):
                 if job := lookup(p):

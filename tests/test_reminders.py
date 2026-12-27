@@ -1,12 +1,12 @@
-from datetime import datetime, timezone
 import os
 import re
+from datetime import datetime, timezone
 from uuid import uuid4
 
+import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -17,13 +17,32 @@ from travel.main import app
 from travel.reminder_plan import Plan, deliveries
 
 BASE = "/api/v1/trips/reminders"
-TRIP = {"trip_id": "houston", "title": "Houston · Hotel ZaZa", "zone": "America/Chicago",
-        "email": True, "sms": True,
-        "events": [{"day": "2031-01-02", "name": "Museum", "address": "1515 Sul Ross, Houston",
-                    "lat": 29.7, "lon": -95.3, "start": "11:25", "end": "12:00"},
-                   {"day": "2031-01-02", "name": "Breakfast", "address": "Katy Fwy, Houston",
-                    "start": "09:00", "end": "09:50"},
-                   {"day": "2031-01-02", "name": "Flexible walk", "address": "Houston"}]}
+TRIP = {
+    "trip_id": "houston",
+    "title": "Houston · Hotel ZaZa",
+    "zone": "America/Chicago",
+    "email": True,
+    "sms": True,
+    "events": [
+        {
+            "day": "2031-01-02",
+            "name": "Museum",
+            "address": "1515 Sul Ross, Houston",
+            "lat": 29.7,
+            "lon": -95.3,
+            "start": "11:25",
+            "end": "12:00",
+        },
+        {
+            "day": "2031-01-02",
+            "name": "Breakfast",
+            "address": "Katy Fwy, Houston",
+            "start": "09:00",
+            "end": "09:50",
+        },
+        {"day": "2031-01-02", "name": "Flexible walk", "address": "Houston"},
+    ],
+}
 
 
 def test_provider_payloads(monkeypatch):
@@ -38,9 +57,14 @@ def test_provider_payloads(monkeypatch):
     monkeypatch.setattr(reminders, "send_message", smtp)
     job = deliveries(Plan(**TRIP), datetime(2030, 1, 1, tzinfo=timezone.utc))[-1]
     reminders.send_sms("+15550100101", job["body"])
-    assert sms.call_args.args[0] == "https://api.twilio.com/2010-04-01/Accounts/ACtest/Messages.json"
+    assert (
+        sms.call_args.args[0] == "https://api.twilio.com/2010-04-01/Accounts/ACtest/Messages.json"
+    )
     assert sms.call_args.kwargs["data"] == {
-        "From": "+15550100100", "To": "+15550100101", "Body": job["body"]}
+        "From": "+15550100100",
+        "To": "+15550100101",
+        "Body": job["body"],
+    }
     reminders.send_email("me@example.org", job["subject"], job["body"])
     message = smtp.call_args.args[0]
     assert message["To"] == "me@example.org"
@@ -55,7 +79,12 @@ def test_day_list_and_countdowns_per_channel():
     for channel in ("email", "sms"):
         items = [j for j in jobs if j["channel"] == channel]
         assert [j["due"].strftime("%d %H:%M") for j in items] == [
-            "02 06:15", "02 14:00", "02 14:45", "02 16:25", "02 17:10"]
+            "02 06:15",
+            "02 14:00",
+            "02 14:45",
+            "02 16:25",
+            "02 17:10",
+        ]
         summary = items[0]["body"]
         assert summary.index("Breakfast") < summary.index("Museum") < summary.index("Flexible walk")
         assert "11:25-12:00" in summary and "1515 Sul Ross" in summary
@@ -65,13 +94,18 @@ def test_day_list_and_countdowns_per_channel():
         assert "Katy%20Fwy" in items[1]["body"]
 
 
-@pytest.mark.parametrize("date,start,expected", [
-    ("2031-01-02", "00:10", ["02 05:10", "02 05:55", "02 06:15"]),
-    ("2027-03-14", "03:25", ["14 06:15", "14 07:25", "14 08:10"]),
-    ("2027-07-01", "11:25", ["01 05:15", "01 15:25", "01 16:10"]),
-])
+@pytest.mark.parametrize(
+    "date,start,expected",
+    [
+        ("2031-01-02", "00:10", ["02 05:10", "02 05:55", "02 06:15"]),
+        ("2027-03-14", "03:25", ["14 06:15", "14 07:25", "14 08:10"]),
+        ("2027-07-01", "11:25", ["01 05:15", "01 15:25", "01 16:10"]),
+    ],
+)
 def test_midnight_and_summer_time(date, start, expected):
-    plan = Plan(**(TRIP | {"sms": False, "events": [TRIP["events"][0] | {"day": date, "start": start}]}))
+    plan = Plan(
+        **(TRIP | {"sms": False, "events": [TRIP["events"][0] | {"day": date, "start": start}]})
+    )
     jobs = deliveries(plan, datetime(2026, 1, 1, tzinfo=timezone.utc))
     assert [j["due"].strftime("%d %H:%M") for j in jobs] == expected
     assert not deliveries(plan, datetime(2032, 1, 1, tzinfo=timezone.utc))
@@ -91,16 +125,24 @@ def test_verified_channels_replacement_cancellation_and_worker(monkeypatch):
     out = []
     monkeypatch.setattr(reminders, "channels", lambda: {"sms": True, "email": True})
     monkeypatch.setattr(reminders, "send_sms", lambda phone, body: out.append((phone, body)))
-    monkeypatch.setattr(reminders, "send_email", lambda email, subject, body: out.append((email, body)))
+    monkeypatch.setattr(
+        reminders, "send_email", lambda email, subject, body: out.append((email, body))
+    )
     client = TestClient(app)
     assert client.get(BASE).status_code == 401
     with engine.connect() as conn:
         tx = conn.begin()
-        conn.execute(text("CREATE TEMP TABLE activity_reminder (LIKE public.activity_reminder INCLUDING ALL) ON COMMIT DROP"))
+        conn.execute(
+            text(
+                "CREATE TEMP TABLE activity_reminder (LIKE public.activity_reminder INCLUDING ALL) ON COMMIT DROP"
+            )
+        )
         ids = [uuid4(), uuid4()]
         for uid in ids:
-            conn.execute(text("INSERT INTO traveler(id,email) VALUES (:id,:email)"),
-                         {"id": uid, "email": f"{uid}@example.org"})
+            conn.execute(
+                text("INSERT INTO traveler(id,email) VALUES (:id,:email)"),
+                {"id": uid, "email": f"{uid}@example.org"},
+            )
         user = {"id": ids[0]}
 
         def scoped():
@@ -125,20 +167,33 @@ def test_verified_channels_replacement_cancellation_and_worker(monkeypatch):
             user["id"] = ids[1]
             assert not client.post(BASE + "/cancel", json={"trip_id": "houston"}).json()["trips"]
             user["id"] = ids[0]
-            conn.execute(text("""UPDATE activity_reminder SET due_at=now(), retry_at=now()
-                WHERE id IN (SELECT id FROM activity_reminder ORDER BY due_at LIMIT 2)"""))
+            conn.execute(
+                text("""UPDATE activity_reminder SET due_at=now(), retry_at=now()
+                WHERE id IN (SELECT id FROM activity_reminder ORDER BY due_at LIMIT 2)""")
+            )
             assert reminders.deliver_one(conn)
             assert reminders.deliver_one(conn)
             assert not reminders.deliver_one(conn)
             assert {r[0] for r in out} == {phone, f"{ids[0]}@example.org"}
-            conn.execute(text("UPDATE activity_reminder SET due_at=now(), retry_at=now() WHERE channel='sms'"))
+            conn.execute(
+                text(
+                    "UPDATE activity_reminder SET due_at=now(), retry_at=now() WHERE channel='sms'"
+                )
+            )
 
             def fail(*args):
                 raise HTTPException(503)
 
             monkeypatch.setattr(reminders, "send_sms", fail)
             assert reminders.deliver_one(conn)
-            assert conn.scalar(text("SELECT count(*) FROM activity_reminder WHERE attempts=1 AND retry_at>now()")) == 1
+            assert (
+                conn.scalar(
+                    text(
+                        "SELECT count(*) FROM activity_reminder WHERE attempts=1 AND retry_at>now()"
+                    )
+                )
+                == 1
+            )
             assert not client.post(BASE + "/cancel", json={"trip_id": "houston"}).json()["trips"]
             assert not reminders.deliver_one(conn)
         finally:

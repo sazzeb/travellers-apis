@@ -1,4 +1,5 @@
 """Shared geographic lookup. City coordinates are reference points, not route times."""
+
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -12,7 +13,9 @@ KM_PER_MILE = 1.609344
 
 
 def normalize(value):
-    return "".join(c for c in unicodedata.normalize("NFKD", value.casefold()) if not unicodedata.combining(c))
+    return "".join(
+        c for c in unicodedata.normalize("NFKD", value.casefold()) if not unicodedata.combining(c)
+    )
 
 
 @dataclass(frozen=True)
@@ -40,8 +43,13 @@ def gazetteer():
     states = source.get_us_states()
     cities = {}
     for record in sorted(source.get_cities().values(), key=lambda r: r["population"]):
-        city = City(record["name"], record["countrycode"], record["admin1code"],
-                    record["latitude"], record["longitude"])
+        city = City(
+            record["name"],
+            record["countrycode"],
+            record["admin1code"],
+            record["latitude"],
+            record["longitude"],
+        )
         cities[normalize(city.name)] = city
         cities[normalize(city.market)] = city
         if city.country == "US" and city.state in states:
@@ -61,11 +69,27 @@ def _departure_index():
     # GeoNames uses numeric subdivision codes here, while devices and travelers
     # often supply the postal abbreviations.
     postal = {
-        "CA.01": "ab", "CA.02": "bc", "CA.03": "mb", "CA.04": "nb", "CA.05": "nl",
-        "CA.07": "ns", "CA.08": "on", "CA.09": "pe", "CA.10": "qc", "CA.11": "sk",
-        "CA.12": "yt", "CA.13": "nt", "CA.14": "nu",
-        "AU.01": "act", "AU.02": "nsw", "AU.03": "nt", "AU.04": "qld",
-        "AU.05": "sa", "AU.06": "tas", "AU.07": "vic", "AU.08": "wa",
+        "CA.01": "ab",
+        "CA.02": "bc",
+        "CA.03": "mb",
+        "CA.04": "nb",
+        "CA.05": "nl",
+        "CA.07": "ns",
+        "CA.08": "on",
+        "CA.09": "pe",
+        "CA.10": "qc",
+        "CA.11": "sk",
+        "CA.12": "yt",
+        "CA.13": "nt",
+        "CA.14": "nu",
+        "AU.01": "act",
+        "AU.02": "nsw",
+        "AU.03": "nt",
+        "AU.04": "qld",
+        "AU.05": "sa",
+        "AU.06": "tas",
+        "AU.07": "vic",
+        "AU.08": "wa",
     }
     regions = {}
     path = Path(__file__).parents[1] / "planning" / "admin1.tsv"
@@ -94,8 +118,9 @@ def _towns():
     towns = {}
     source = geonamescache.GeonamesCache(min_city_population=1000)
     for row in source.get_cities().values():
-        city = City(row["name"], row["countrycode"], row["admin1code"],
-                    row["latitude"], row["longitude"])
+        city = City(
+            row["name"], row["countrycode"], row["admin1code"], row["latitude"], row["longitude"]
+        )
         towns.setdefault(normalize(city.name), []).append(city)
     return towns
 
@@ -138,8 +163,10 @@ def departure_place(value):
         candidates.append((parts[0], parts[1], parts[2] if len(parts) == 3 else ""))
     if len(parts) < 3:
         words = parts[0].split()
-        candidates.extend((" ".join(words[:i]), " ".join(words[i:]), parts[1] if len(parts) == 2 else "")
-                          for i in range(1, len(words)))
+        candidates.extend(
+            (" ".join(words[:i]), " ".join(words[i:]), parts[1] if len(parts) == 2 else "")
+            for i in range(1, len(words))
+        )
     if len(parts) == 1:
         candidates.append((parts[0], "", ""))
 
@@ -151,7 +178,11 @@ def departure_place(value):
                 key = key.removesuffix(" ccd")
             for city in index.get(key, []):
                 country = countries[city.country]
-                aliases = {city.country.lower(), normalize(country["name"]), country["iso3"].lower()}
+                aliases = {
+                    city.country.lower(),
+                    normalize(country["name"]),
+                    country["iso3"].lower(),
+                }
                 if city.country == "GB":
                     aliases.add("uk")
                 if country_name and normalize(country_name) not in aliases:

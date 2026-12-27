@@ -1,7 +1,7 @@
 """Foursquare Places search and enrichment for shortlisted trips."""
 
-from collections import OrderedDict
 import re
+from collections import OrderedDict
 from threading import Lock
 from time import monotonic
 from urllib.parse import urlsplit
@@ -10,13 +10,11 @@ import httpx
 
 from travel.core.settings import settings
 from travel.search.geography import distance, normalize
+
 from .places import Place
 from .preferences import canonical
 
-
-PRO_FIELDS = (
-    "fsq_place_id,name,latitude,longitude,categories,location,website,tel,date_closed"
-)
+PRO_FIELDS = "fsq_place_id,name,latitude,longitude,categories,location,website,tel,date_closed"
 PREMIUM_FIELDS = (
     "attributes,description,hours,hours_popular,menu,photos,place_actions,popularity,"
     "price,rating,stats,tastes,tips,veracity_rating"
@@ -64,8 +62,17 @@ def _booking(actions):
         if not isinstance(item, dict):
             continue
         action = re.sub(r"[_-]+", " ", str(item.get("action", "")).lower()).strip()
-        if action in {"reserve", "reservation", "reservations", "reserve a table",
-                      "make reservation", "book", "booking", "book a room", "book a table"}:
+        if action in {
+            "reserve",
+            "reservation",
+            "reservations",
+            "reserve a table",
+            "make reservation",
+            "book",
+            "booking",
+            "book a room",
+            "book a table",
+        }:
             if _web_link(item.get("url")):
                 return item["url"]
     return None
@@ -84,22 +91,44 @@ def _place(row):
         rating = None
     hours = row.get("hours") or {}
     return Place(
-        id="fsq:" + pid, name=row["name"], kind=kind,
-        lat=row["latitude"], lon=row["longitude"],
-        city=location.get("locality") or "", country=location["country"].upper(),
-        source=f"https://foursquare.com/v/{pid}", attribution="Foursquare",
+        id="fsq:" + pid,
+        name=row["name"],
+        kind=kind,
+        lat=row["latitude"],
+        lon=row["longitude"],
+        city=location.get("locality") or "",
+        country=location["country"].upper(),
+        source=f"https://foursquare.com/v/{pid}",
+        attribution="Foursquare",
         tags=[canonical(c) for c in categories],
         address=location.get("formatted_address") or location.get("address"),
-        description=row.get("description"), website=row.get("website"), phone=row.get("tel"),
+        description=row.get("description"),
+        website=row.get("website"),
+        phone=row.get("tel"),
         rating_out_of_five=rating / 2 if rating is not None else None,
         booking_url=_booking(row.get("place_actions")),
-        menu=row.get("menu"), hours=hours.get("display"),
+        menu=row.get("menu"),
+        hours=hours.get("display"),
         reviews=[t["text"] for t in row.get("tips") or [] if isinstance(t, dict) and t.get("text")],
         photos=_photos(row.get("photos")),
-        details={k: row[k] for k in (
-            "fsq_place_id", "categories", "price", "hours", "hours_popular", "attributes",
-            "place_actions", "tastes", "rating", "stats", "popularity", "veracity_rating",
-        ) if k in row},
+        details={
+            k: row[k]
+            for k in (
+                "fsq_place_id",
+                "categories",
+                "price",
+                "hours",
+                "hours_popular",
+                "attributes",
+                "place_actions",
+                "tastes",
+                "rating",
+                "stats",
+                "popularity",
+                "veracity_rating",
+            )
+            if k in row
+        },
     )
 
 
@@ -109,11 +138,19 @@ def _search(lat, lon, profile, key):
         fields += "," + PREMIUM_FIELDS
     response = httpx.get(
         "https://places-api.foursquare.com/places/search",
-        params={"ll": f"{lat},{lon}", "radius": 10000, "limit": 50,
-                "sort": "DISTANCE", "fields": fields},
-        headers={"Authorization": "Bearer " + key.get_secret_value(),
-                 "X-Places-Api-Version": "2025-06-17"},
-        timeout=5, follow_redirects=False,
+        params={
+            "ll": f"{lat},{lon}",
+            "radius": 10000,
+            "limit": 50,
+            "sort": "DISTANCE",
+            "fields": fields,
+        },
+        headers={
+            "Authorization": "Bearer " + key.get_secret_value(),
+            "X-Places-Api-Version": "2025-06-17",
+        },
+        timeout=5,
+        follow_redirects=False,
     )
     response.raise_for_status()
     data = response.json()
@@ -178,15 +215,28 @@ def _merge(original, fsq):
     # Keep guide IDs, supplier quotes and existing booking links intact.
     updates = {
         field: getattr(fsq, field)
-        for field in ("description", "website", "phone", "address", "hours", "menu",
-                      "booking_url", "rating_out_of_five")
+        for field in (
+            "description",
+            "website",
+            "phone",
+            "address",
+            "hours",
+            "menu",
+            "booking_url",
+            "rating_out_of_five",
+        )
         if getattr(original, field) in (None, "") and getattr(fsq, field) is not None
     }
     for field in ("photos", "reviews", "tags"):
         updates[field] = list(dict.fromkeys(getattr(original, field) + getattr(fsq, field)))
-    updates["details"] = {**original.details, "foursquare": {
-        **fsq.details, "source": fsq.source, "website": fsq.website,
-    }}
+    updates["details"] = {
+        **original.details,
+        "foursquare": {
+            **fsq.details,
+            "source": fsq.source,
+            "website": fsq.website,
+        },
+    }
     updates["attribution"] = original.attribution + "; Foursquare"
     return original.model_copy(update=updates)
 

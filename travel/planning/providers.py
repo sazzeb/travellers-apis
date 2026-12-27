@@ -1,15 +1,17 @@
 """Bounded, read-only place and event enrichment. No traveler identities are sent."""
 
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import date, datetime, timedelta
 from functools import lru_cache
-import sqlite3
 from time import time
 
 from fastapi import HTTPException
-from travel.catalog.events import discovery_events, inventory_status
+
 from travel.catalog.event_store import offline_events, store_path
+from travel.catalog.events import discovery_events, inventory_status
 from travel.search.geography import distance
+
 from .places import Place
 
 
@@ -33,10 +35,7 @@ def city_events(city: str, country: str, start: date, end: date, hour: int):
             "city": city,
             "countryCode": country,
             "size": 100,
-            "localStartDateTime": start.isoformat()
-            + "T00:00:00,"
-            + end.isoformat()
-            + "T23:59:59",
+            "localStartDateTime": start.isoformat() + "T00:00:00," + end.isoformat() + "T23:59:59",
         }
     )
     return event_places(raw, city, country, start, end)
@@ -61,8 +60,7 @@ def event_places(raw, city, country, start, end):
             continue
         section = next(iter(e.get("classifications", [])), {})
         genres = [
-            section.get(k, {}).get("name", "").lower()
-            for k in ("segment", "genre", "subGenre")
+            section.get(k, {}).get("name", "").lower() for k in ("segment", "genre", "subGenre")
         ]
         category = next(
             (
@@ -99,7 +97,9 @@ def event_places(raw, city, country, start, end):
                     seat_map=e.get("seatmap", {}).get("staticUrl"),
                     photos=[p["url"] for p in e.get("images", []) if p.get("url")],
                     source=e.get("url") or "https://www.ticketmaster.com/",
-                    attribution="Ticketmaster Discovery Feed" if "snapshot_updated" in e else "Ticketmaster Discovery",
+                    attribution="Ticketmaster Discovery Feed"
+                    if "snapshot_updated" in e
+                    else "Ticketmaster Discovery",
                     details={
                         k: e[k]
                         for k in (
@@ -155,7 +155,9 @@ def check_scheduled_tickets(plans, notes):
                         checked[event.id] = inventory_status(event.id[3:])
                     except HTTPException as exc:
                         checked[event.id] = None
-                        warning = "Ticketmaster inventory check failed. Check tickets with the seller."
+                        warning = (
+                            "Ticketmaster inventory check failed. Check tickets with the seller."
+                        )
                         if warning not in notes:
                             notes.append(warning)
                         if exc.status_code == 429:
@@ -163,16 +165,22 @@ def check_scheduled_tickets(plans, notes):
                 status = checked[event.id]
                 if not status:
                     continue
-                details = {**event.details, "inventory": status, "ticket_availability": status["primary"]}
+                details = {
+                    **event.details,
+                    "inventory": status,
+                    "ticket_availability": status["primary"],
+                }
                 stop["place"] = event.model_copy(update={"details": details})
                 summary = plan["event"]
-                if summary and details.get("availability_url") and summary.get("availability_url") == details["availability_url"]:
+                if (
+                    summary
+                    and details.get("availability_url")
+                    and summary.get("availability_url") == details["availability_url"]
+                ):
                     summary.update(ticket_availability=status["primary"], inventory=status)
 
 
-enrichment_pool = ThreadPoolExecutor(
-    max_workers=3, thread_name_prefix="travelwise-places"
-)
+enrichment_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="travelwise-places")
 
 
 def start_event_lookups(stays, first, nights, wants_events, live):
@@ -213,7 +221,9 @@ def shortlist_enrichment(stays, first, nights, wants_events, live, radius, *, ev
                 status = "available" if matches else "no matching events"
                 if origin == "offline":
                     status = "offline: " + status
-                    notes.add("Ticketmaster snapshot used; schedules may change. Ticket availability is not verified.")
+                    notes.add(
+                        "Ticketmaster snapshot used; schedules may change. Ticket availability is not verified."
+                    )
             except (HTTPException, OSError, sqlite3.Error, ValueError, KeyError, TypeError):
                 notes.add("Ticketmaster enrichment unavailable.")
                 status = "unavailable"
@@ -222,5 +232,10 @@ def shortlist_enrichment(stays, first, nights, wants_events, live, radius, *, ev
 
 
 def nearby_matches(stay, records, radius):
-    return [p for p in records if p.country == stay.country and p.kind != "stay"
-            and distance(stay.lat, stay.lon, p.lat, p.lon) <= radius]
+    return [
+        p
+        for p in records
+        if p.country == stay.country
+        and p.kind != "stay"
+        and distance(stay.lat, stay.lon, p.lat, p.lon) <= radius
+    ]

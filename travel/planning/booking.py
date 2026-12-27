@@ -52,20 +52,30 @@ def booking_stays(paths, catalog_path):
             if not name:
                 raise ValueError(f"Missing English name for Booking.com property {row['id']}")
             yield Place(
-                id=f"booking:{row['id']}", kind="stay", name=name,
-                city=city["name"], country=location["country"].upper(),
-                regions=city.get("regions", []), address=english(location.get("address")),
-                lat=coords["latitude"], lon=coords["longitude"],
+                id=f"booking:{row['id']}",
+                kind="stay",
+                name=name,
+                city=city["name"],
+                country=location["country"].upper(),
+                regions=city.get("regions", []),
+                address=english(location.get("address")),
+                lat=coords["latitude"],
+                lon=coords["longitude"],
                 stay_type=catalog.get("types", {}).get(str(row.get("accommodation_type"))),
                 description=english((row.get("description") or {}).get("text")),
-                booking_url=url, photos=list(photos)[:12],
+                booking_url=url,
+                photos=list(photos)[:12],
                 checkin=(times.get("checkin_from") or "")[:5] or None,
                 checkout=(times.get("checkout_to") or "")[:5] or None,
                 room_types=list(dict.fromkeys(filter(None, rooms))),
-                amenities=[facilities[str(f["id"])] for f in row.get("facilities") or []
-                           if str(f["id"]) in facilities],
+                amenities=[
+                    facilities[str(f["id"])]
+                    for f in row.get("facilities") or []
+                    if str(f["id"]) in facilities
+                ],
                 booking_policies=row.get("policies") or {},
                 rating_out_of_five=score / 2 if score is not None else None,
                 details={"booking_id": row["id"], "rating": rating},
-                source=url or "https://www.booking.com/", attribution="Booking.com",
+                source=url or "https://www.booking.com/",
+                attribution="Booking.com",
             )

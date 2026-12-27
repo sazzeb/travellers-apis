@@ -1,7 +1,16 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import AliasChoices, AnyHttpUrl, Field, HttpUrl, PostgresDsn, RedisDsn, SecretStr, model_validator
+from pydantic import (
+    AliasChoices,
+    AnyHttpUrl,
+    Field,
+    HttpUrl,
+    PostgresDsn,
+    RedisDsn,
+    SecretStr,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -62,18 +71,23 @@ class IdentitySettings(BaseSettings):
 
 
 class TravelWiseSettings(DatasetSettings, IdentitySettings):
-    booking_mode: Literal["off", "demo", "test", "live"] = "off"
+    esim_go_api_key: SecretStr | None = None
+    esim_go_sales_enabled: bool = False
+    booking_mode: Literal["off", "test", "live"] = "off"
     booking_app_url: AnyHttpUrl = AnyHttpUrl("http://localhost:3000")
     stripe_secret_key: SecretStr | None = None
     stripe_webhook_secret: SecretStr | None = None
     booking_supplier_url: AnyHttpUrl | None = None
     booking_supplier_token: SecretStr | None = None
 
-    model_config = SettingsConfigDict(env_file=Path(__file__).resolve().parents[2] / ".env", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=Path(__file__).resolve().parents[2] / ".env", extra="ignore"
+    )
 
     @classmethod
-    def settings_customise_sources(cls, settings_cls, init_settings, env_settings,
-                                   dotenv_settings, file_secret_settings):
+    def settings_customise_sources(
+        cls, settings_cls, init_settings, env_settings, dotenv_settings, file_secret_settings
+    ):
         # Local IDE launches can inherit stale SMTP credentials from the shell.
         def local_smtp():
             values = dotenv_settings()
@@ -82,6 +96,7 @@ class TravelWiseSettings(DatasetSettings, IdentitySettings):
             return {key: value for key, value in values.items() if key.startswith("smtp_")}
 
         return init_settings, local_smtp, env_settings, dotenv_settings, file_secret_settings
+
     database_url: PostgresDsn = "postgresql+psycopg://travel@127.0.0.1:5432/travel"
     redis_url: RedisDsn = "redis://127.0.0.1:6379/0"
     broker_url: RedisDsn = "redis://127.0.0.1:6379/1"

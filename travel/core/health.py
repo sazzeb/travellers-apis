@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
+
 from travel.catalog.model import Destination
 from travel.core.dependencies import DatabaseSession
 
@@ -21,5 +22,3 @@ def live():
 def ready(db: DatabaseSession):
     db.execute(select(Destination.id).limit(1))
     return {"status": "ready"}
-
-

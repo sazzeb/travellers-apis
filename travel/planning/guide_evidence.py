@@ -2,7 +2,6 @@
 
 import re
 
-
 BEACH = re.compile(r"\b(beach(?:es)?|plages?|playas?|praias?|spiagge?|spiaggia|strand)\b", re.I)
 TRAIL = re.compile(r"\b(?:hik(?:e|es|ing)|trailheads?|(?:walking|hiking|nature) trails?)\b", re.I)
 MARKET = re.compile(r"\b(?:markets?|bazaar|mercat[oi]?|mercados?|march[eé]|markt)\b", re.I)
@@ -10,7 +9,9 @@ MARKET = re.compile(r"\b(?:markets?|bazaar|mercat[oi]?|mercados?|march[eé]|mark
 
 def activity_tags(identifier, kind, name, description, tags):
     tags = set(tags)
-    if kind == "eat" and re.search(r"\b(?:restaurant|bistro|pizzeria|diner|steakhouse|ristorante)\b", name, re.I):
+    if kind == "eat" and re.search(
+        r"\b(?:restaurant|bistro|pizzeria|diner|steakhouse|ristorante)\b", name, re.I
+    ):
         tags.add("restaurant")
     if not identifier.startswith("wv:"):
         return tags

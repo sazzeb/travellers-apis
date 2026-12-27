@@ -1,18 +1,19 @@
 import json
+import sqlite3
 from collections import defaultdict
 from contextlib import contextmanager
 from functools import lru_cache
 from math import cos, radians
-import sqlite3
-import numpy as np
-from sklearn.neighbors import BallTree
 
+import numpy as np
 from fastapi import HTTPException
+from sklearn.neighbors import BallTree
 
 from travel.core.settings import settings
 from travel.search.geography import distance
-from .places import Place
+
 from .guide_evidence import activity_tags
+from .places import Place
 from .preferences import canonical
 
 NEIGHBORHOOD_KM = 16
@@ -22,9 +23,7 @@ NEIGHBORHOOD_KM = 16
 def inventory(path=None):
     path = (path or settings.search_data_dir / "places.sqlite").resolve()
     if not path.is_file():
-        raise HTTPException(
-            503, "Accommodation index missing; run travel.planning.import_guides"
-        )
+        raise HTTPException(503, "Accommodation index missing; run travel.planning.import_guides")
     db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
     try:
         yield db
@@ -50,7 +49,19 @@ def area_tags(path, index_version):
                              json_extract(payload,'$.amenities'),json_extract(payload,'$.upgrades'),
                              json_extract(payload,'$.event_category')
                              FROM place WHERE kind!='stay'""")
-        for country, lat, lon, identifier, kind, name, description, tags, amenities, upgrades, event in rows:
+        for (
+            country,
+            lat,
+            lon,
+            identifier,
+            kind,
+            name,
+            description,
+            tags,
+            amenities,
+            upgrades,
+            event,
+        ) in rows:
             eligible = activity_tags(identifier, kind, name, description, json.loads(tags or "[]"))
             # Discovery hints only. A paid option is evidence only after selection.
             if amenities and amenities != "[]":
@@ -68,10 +79,7 @@ def area_tags(path, index_version):
 
 
 def spatial_indexes(points):
-    return {
-        key: BallTree(np.radians(coords), metric="haversine")
-        for key, coords in points.items()
-    }
+    return {key: BallTree(np.radians(coords), metric="haversine") for key, coords in points.items()}
 
 
 def nearby_interests(candidates, indexes, interests):
@@ -85,9 +93,7 @@ def nearby_interests(candidates, indexes, interests):
             tree = indexes.get((country, tag))
             if tree is None:
                 continue
-            counts = tree.query_radius(
-                coords, r=NEIGHBORHOOD_KM / 6371, count_only=True
-            )
+            counts = tree.query_radius(coords, r=NEIGHBORHOOD_KM / 6371, count_only=True)
             for i in np.flatnonzero(counts):
                 result[properties[i].id].add(tag)
     return result
@@ -114,6 +120,8 @@ def neighborhood(db, stay, radius_km):
         km = distance(stay.lat, stay.lon, lat, lon)
         if km <= radius_km:
             place = Place.model_validate_json(payload)
-            place.tags = sorted(activity_tags(place.id, place.kind, place.name, place.description, place.tags))
+            place.tags = sorted(
+                activity_tags(place.id, place.kind, place.name, place.description, place.tags)
+            )
             places.append((km, place))
     return [p for _, p in sorted(places, key=lambda pair: (pair[0], pair[1].id))]

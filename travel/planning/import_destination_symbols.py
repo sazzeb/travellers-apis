@@ -5,21 +5,21 @@ links IDs to flags, arms, seals, logos or place photos; individual Commons files
 their own licenses. No symbol lookup requests run during a trip search.
 """
 
-from collections import defaultdict
 import csv
 import io
-from pathlib import Path
 import re
 import time
+from collections import defaultdict
+from pathlib import Path
 from urllib.parse import unquote
 
 import geonamescache
 import httpx
 
 from travel.search.geography import normalize
+
 from .inventory import inventory, stays
 from .locations import city_label, directory, region_key, stay_region
-
 
 ADMIN = "https://download.geonames.org/export/dump/admin1CodesASCII.txt"
 ENDPOINT = "https://query.wikidata.org/sparql"
@@ -67,7 +67,11 @@ def destinations(client):
     # gazetteer in the running API. Never resolve a name across regions.
     with inventory() as db:
         towns = {
-            (s.country, stay_region(s) if divisions[s.country] else "", normalize(city_label(s.city)))
+            (
+                s.country,
+                stay_region(s) if divisions[s.country] else "",
+                normalize(city_label(s.city)),
+            )
             for s in stays(db, [])
         }
     add_cities(500, towns.difference(ids))
@@ -102,11 +106,15 @@ def lookup(client, batch, *, subdivisions=False):
     candidates = defaultdict(lambda: defaultdict(set))
     for row in rows:
         filename = unquote(row["file"].split("/Special:FilePath/")[-1])
-        if re.search(r"\b(?:former|historical|unofficial|proposed|placeholder)\b|\d{4}\s*[-–]\s*\d{4}", filename, re.I):
-            continue
-        if filename.lower().endswith((".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp")) and not any(
-            char in filename for char in "/\t\r\n"
+        if re.search(
+            r"\b(?:former|historical|unofficial|proposed|placeholder)\b|\d{4}\s*[-–]\s*\d{4}",
+            filename,
+            re.I,
         ):
+            continue
+        if filename.lower().endswith(
+            (".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp")
+        ) and not any(char in filename for char in "/\t\r\n"):
             item = row["item"].rsplit("/", 1)[-1]
             identifier = row["id"]
             if subdivisions:
@@ -136,7 +144,7 @@ def complete_regions(client, places, symbols):
             areas[cc, region_key(region)].append(identifier)
     countries = sorted({cc for cc, _ in areas})
     for start in range(0, len(countries), 10):
-        group = countries[start:start + 10]
+        group = countries[start : start + 10]
         batch = {key: ids[0] for key, ids in areas.items() if key[0] in group and len(ids) == 1}
         if batch:
             symbols.update(lookup(client, batch, subdivisions=True))
@@ -144,17 +152,25 @@ def complete_regions(client, places, symbols):
 
 
 def main():
-    with httpx.Client(timeout=65, follow_redirects=True, headers={
-        "User-Agent": "TravelWise/1.0 (destination directory; offline geographic data import)"
-    }) as client:
+    with httpx.Client(
+        timeout=65,
+        follow_redirects=True,
+        headers={
+            "User-Agent": "TravelWise/1.0 (destination directory; offline geographic data import)"
+        },
+    ) as client:
         places = destinations(client)
-        labels = {identifier: city or normalize(area) for (_, area, city), identifier in places.items()}
+        labels = {
+            identifier: city or normalize(area) for (_, area, city), identifier in places.items()
+        }
         identifiers = sorted(labels)
         symbols = {}
         for start in range(0, len(identifiers), 350):
-            batch = identifiers[start:start + 350]
+            batch = identifiers[start : start + 350]
             symbols.update(lookup(client, {key: labels[key] for key in batch}))
-            print(f"{start + len(batch)}/{len(identifiers)} ids; {len(symbols)} symbols", flush=True)
+            print(
+                f"{start + len(batch)}/{len(identifiers)} ids; {len(symbols)} symbols", flush=True
+            )
             time.sleep(1)
         complete_regions(client, places, symbols)
     write_index(places, symbols)

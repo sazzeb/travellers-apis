@@ -1,6 +1,7 @@
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import String, Text
 from sqlalchemy.orm import Mapped, mapped_column
+
 from travel.core.database import Base
 
 
@@ -12,5 +13,3 @@ class Destination(Base):
     latitude: Mapped[float]
     longitude: Mapped[float]
     embedding = mapped_column(Vector(384), nullable=True)
-
-

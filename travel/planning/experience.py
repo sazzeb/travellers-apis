@@ -17,15 +17,20 @@ def visit_price(place, travelers):
     if price is None and place.kind == "event":
         ranges = place.details.get("priceRanges") or []
         if ranges and all(
-            isinstance(row, dict) and row.get("currency") == "USD"
-            and isinstance(row.get("max"), (int, float)) and isfinite(row["max"])
-            and row["max"] >= 0 for row in ranges
+            isinstance(row, dict)
+            and row.get("currency") == "USD"
+            and isinstance(row.get("max"), (int, float))
+            and isfinite(row["max"])
+            and row["max"] >= 0
+            for row in ranges
         ):
             price = max(row["max"] for row in ranges)
     if price is None:
         text = (place.published_price or "").strip()
         currency = r"(?:USD|US\$|\$)" if place.country == "US" else r"(?:USD|US\$)"
-        match = re.fullmatch(currency + r"\s*(\d{1,5}(?:\.\d{1,2})?)\s*(?:per person|/person|per adult)", text, re.I)
+        match = re.fullmatch(
+            currency + r"\s*(\d{1,5}(?:\.\d{1,2})?)\s*(?:per person|/person|per adult)", text, re.I
+        )
         if match and place.kind != "buy":
             price = float(match[1])
     return round(price * travelers, 2) if price is not None else None
@@ -60,8 +65,10 @@ def themes(place):
         if price == 0:
             tags.add("free admission")
         elif price is not None or any(
-            isinstance(row, dict) and isinstance(row.get("min"), (float, int))
-            and row["min"] > 0 and row.get("currency")
+            isinstance(row, dict)
+            and isinstance(row.get("min"), (float, int))
+            and row["min"] > 0
+            and row.get("currency")
             for row in (place.details.get("priceRanges") or [])
         ):
             # A foreign-currency ticket is still ticketed. Do not bill it as USD.
@@ -79,6 +86,7 @@ def category(place):
 
 class VisitBudget:
     """Charge only the amount above the meal/activity pools; tickets are separate."""
+
     def __init__(self, costs, trip):
         self.pools = {k: round(costs[k] * 100) for k in ("meals", "activities")}
         self.pools["event_tickets_usd"] = 0
@@ -87,8 +95,11 @@ class VisitBudget:
             self.remaining = max(0, round((costs["remaining_usd"] or 0) * 100))
 
     def fits(self, place, price, hold=0):
-        return (price is None or self.remaining is None
-                or round(price * 100) <= self.pools[category(place)] + self.remaining - hold)
+        return (
+            price is None
+            or self.remaining is None
+            or round(price * 100) <= self.pools[category(place)] + self.remaining - hold
+        )
 
     def preserves_choices(self, place, price, hold, outstanding):
         """Soft look-ahead: can we still fund one quoted option per other group?"""
@@ -98,7 +109,10 @@ class VisitBudget:
         amounts[category(place)] = round((price or 0) * 100)
         for key, cents in outstanding:
             amounts[key] += cents
-        return hold + sum(max(0, amount - self.pools[key]) for key, amount in amounts.items()) <= self.remaining
+        return (
+            hold + sum(max(0, amount - self.pools[key]) for key, amount in amounts.items())
+            <= self.remaining
+        )
 
     def charge(self, place, price):
         if price is None:
@@ -134,13 +148,22 @@ def upgrade_groups(places, costs, trip, prefs):
     for index, route in enumerate(costs["routes"]):
         if route.get("_alternatives"):
             base = route["flight_offer"]
-            yield [dict(place_id=f"route:{index}", category="transport",
-                        name=f"Faster or fewer-stop return flight from {route['from']}",
-                        extra_usd=round(offer.group_round_trip_usd - base.group_round_trip_usd, 2),
-                        benefit=flight_quality(offer) - flight_quality(base), route=index, offer=offer)
-                   for offer in route["_alternatives"]]
+            yield [
+                dict(
+                    place_id=f"route:{index}",
+                    category="transport",
+                    name=f"Faster or fewer-stop return flight from {route['from']}",
+                    extra_usd=round(offer.group_round_trip_usd - base.group_round_trip_usd, 2),
+                    benefit=flight_quality(offer) - flight_quality(base),
+                    route=index,
+                    offer=offer,
+                )
+                for offer in route["_alternatives"]
+            ]
     for place in places:
-        if not place.upgrades or (trip.budget_scope == "transport_and_stay" and place.kind != "stay"):
+        if not place.upgrades or (
+            trip.budget_scope == "transport_and_stay" and place.kind != "stay"
+        ):
             continue
         units = costs["rooms"] * trip.nights
         venue = themes(place)
@@ -152,24 +175,43 @@ def upgrade_groups(places, costs, trip, prefs):
                 continue
             multiplier = {"person": trip.travelers, "room_night": units, "party": 1}[upgrade.unit]
             amount = round(upgrade.extra_usd * multiplier, 2)
-            if place.kind == "stay" and (not units or (
-                trip.hotel_cap_usd and costs["lodging"] + amount > trip.hotel_cap_usd * units
-            )):
+            if place.kind == "stay" and (
+                not units
+                or (trip.hotel_cap_usd and costs["lodging"] + amount > trip.hotel_cap_usd * units)
+            ):
                 continue
             # A matching upgrade (e.g. private guide) beats a generic extra.
             # A requested venue also matters when its upgrade has no tags.
             direct = prefs.matches(place, tags) or prefs.interests_at(place, tags)
             weight = 3 if direct else 2 if relevant else 1
-            options.append(dict(place_id=place.id, name=upgrade.name, category=category(place),
-                                tags=tags, extra_usd=amount, benefit=upgrade.benefit * weight))
+            options.append(
+                dict(
+                    place_id=place.id,
+                    name=upgrade.name,
+                    category=category(place),
+                    tags=tags,
+                    extra_usd=amount,
+                    benefit=upgrade.benefit * weight,
+                )
+            )
         if options:
             yield options
 
 
 def recalculate(costs, trip):
-    costs["subtotal_excluding_transport"] = round(sum(
-        costs.get(k, 0) for k in ("lodging", "meals", "activities", "event_tickets_usd", "shopping_allowance_usd")
-    ), 2)
+    costs["subtotal_excluding_transport"] = round(
+        sum(
+            costs.get(k, 0)
+            for k in (
+                "lodging",
+                "meals",
+                "activities",
+                "event_tickets_usd",
+                "shopping_allowance_usd",
+            )
+        ),
+        2,
+    )
     update_totals(costs, trip)
 
 
@@ -181,11 +223,18 @@ def targets(costs, trip, prefs):
     if trip.nights:
         weights["lodging"] = 3 + bool(prefs.facilities or prefs.stay_types)
     if trip.budget_scope == "whole_trip":
-        weights["meals"] = 1 + bool(prefs.selected.get("FOOD_DRINK") or "restaurant" in prefs.themes)
+        weights["meals"] = 1 + bool(
+            prefs.selected.get("FOOD_DRINK") or "restaurant" in prefs.themes
+        )
         weights["activities"] = 1
-        for group, key in (("CULTURE_HISTORY", "culture"), ("NATURE_OUTDOORS", "nature"),
-                           ("WELLNESS_RELAXATION", "wellness"), ("ACTIVITIES_RECREATION", "recreation"),
-                           ("ACCESSIBILITY", "accessibility"), ("PRACTICAL_NEEDS", "practical_needs")):
+        for group, key in (
+            ("CULTURE_HISTORY", "culture"),
+            ("NATURE_OUTDOORS", "nature"),
+            ("WELLNESS_RELAXATION", "wellness"),
+            ("ACTIVITIES_RECREATION", "recreation"),
+            ("ACCESSIBILITY", "accessibility"),
+            ("PRACTICAL_NEEDS", "practical_needs"),
+        ):
             if prefs.selected.get(group):
                 weights[key] = 2
         if (prefs.selected.get("SHOPPING") or "shopping" in prefs.themes) and not (
@@ -196,13 +245,16 @@ def targets(costs, trip, prefs):
             weights["sports"] = 2
         if "nightlife" in prefs.themes:
             weights["nightlife"] = 2
-        if prefs.wants_events and (not {"sports", "nightlife"} & prefs.themes
-                                   or prefs.dated_interests - {"sports"}):
+        if prefs.wants_events and (
+            not {"sports", "nightlife"} & prefs.themes or prefs.dated_interests - {"sports"}
+        ):
             weights["events"] = 2
     left = round(costs["remaining_usd"] * 100)
     result = {}
     if "lodging" in weights and trip.hotel_cap_usd:
-        cap = max(0, round((trip.hotel_cap_usd * costs["rooms"] * trip.nights - costs["lodging"]) * 100))
+        cap = max(
+            0, round((trip.hotel_cap_usd * costs["rooms"] * trip.nights - costs["lodging"]) * 100)
+        )
         if cap < left * weights["lodging"] / sum(weights.values()):
             result["lodging"] = cap / 100
             del weights["lodging"]
@@ -222,25 +274,37 @@ def optimize(anchor, days, trip, prefs):
     stops = [stop for day in days for stop in day["stops"]]
     visits = [stop["place"] for stop in stops]
     for key in ("meals", "activities", "event_tickets_usd"):
-        priced = sum(stop["estimated_party_price_usd"] or 0 for stop in stops
-                     if category(stop["place"]) == key)
+        priced = sum(
+            stop["estimated_party_price_usd"] or 0
+            for stop in stops
+            if category(stop["place"]) == key
+        )
         costs[key] = max(costs.get(key, 0), round(priced, 2))
     recalculate(costs, trip)
     chosen = ()
     if costs["remaining_usd"] is not None and costs["remaining_usd"] >= 0:
-        chosen = best_bundle(upgrade_groups([anchor.stay, *visits], costs, trip, prefs),
-                             round(costs["remaining_usd"] * 100))
+        chosen = best_bundle(
+            upgrade_groups([anchor.stay, *visits], costs, trip, prefs),
+            round(costs["remaining_usd"] * 100),
+        )
         for item in chosen:
             key = item["category"]
             if key == "transport":
                 route = costs["routes"][item["route"]]
                 offer = item["offer"]
-                route.update(flight_offer=offer, group_round_trip_usd=offer.group_round_trip_usd,
-                             round_trip_per_person_usd=round(offer.group_round_trip_usd / route["travelers"], 2))
+                route.update(
+                    flight_offer=offer,
+                    group_round_trip_usd=offer.group_round_trip_usd,
+                    round_trip_per_person_usd=round(
+                        offer.group_round_trip_usd / route["travelers"], 2
+                    ),
+                )
                 continue
             costs[key] = round(costs[key] + item["extra_usd"], 2)
         if trip.nights:
-            costs["nightly_allowance_per_unit"] = round(costs["lodging"] / (trip.nights * costs["rooms"]), 2)
+            costs["nightly_allowance_per_unit"] = round(
+                costs["lodging"] / (trip.nights * costs["rooms"]), 2
+            )
         recalculate(costs, trip)
 
     return costs, chosen
@@ -248,10 +312,17 @@ def optimize(anchor, days, trip, prefs):
 
 def spending_breakdown(stops, prefs, costs, chosen):
     """Assign each dollar once, keeping unassigned allowance separate from stop prices."""
-    amounts = {"lodging": costs["lodging"], "transport": costs["transport"],
-               "shopping_purchases": costs.get("shopping_allowance_usd", 0)}
+    amounts = {
+        "lodging": costs["lodging"],
+        "transport": costs["transport"],
+        "shopping_purchases": costs.get("shopping_allowance_usd", 0),
+    }
     remaining = {k: round(costs[k] * 100) for k in ("meals", "activities", "event_tickets_usd")}
-    extras = {item["place_id"]: item for item in chosen if item["category"] not in {"transport", "lodging"}}
+    extras = {
+        item["place_id"]: item
+        for item in chosen
+        if item["category"] not in {"transport", "lodging"}
+    }
     for stop in stops:
         place = stop["place"]
         extra = extras.get(place.id, {})
@@ -266,10 +337,22 @@ def spending_breakdown(stops, prefs, costs, chosen):
         elif place.kind in DINING or "FOOD_DRINK" in groups:
             key = "dining"
         else:
-            key = next((name for group, name in (("WELLNESS_RELAXATION", "wellness"),
-                        ("NATURE_OUTDOORS", "nature"), ("CULTURE_HISTORY", "culture"),
-                        ("ACTIVITIES_RECREATION", "recreation")) if group in groups), "other_activities")
-        cents = round((stop["estimated_party_price_usd"] or 0) * 100) + round(extra.get("extra_usd", 0) * 100)
+            key = next(
+                (
+                    name
+                    for group, name in (
+                        ("WELLNESS_RELAXATION", "wellness"),
+                        ("NATURE_OUTDOORS", "nature"),
+                        ("CULTURE_HISTORY", "culture"),
+                        ("ACTIVITIES_RECREATION", "recreation"),
+                    )
+                    if group in groups
+                ),
+                "other_activities",
+            )
+        cents = round((stop["estimated_party_price_usd"] or 0) * 100) + round(
+            extra.get("extra_usd", 0) * 100
+        )
         remaining[category(place)] -= cents
         if cents:
             amounts[key] = round(amounts.get(key, 0) + cents / 100, 2)
@@ -284,13 +367,27 @@ def score_experience(anchor, days, trip, prefs, fit, costs, chosen):
     visits = [stop["place"] for stop in stops]
     # Score evidence, not spending. Diminishing returns keep extras from dominating fit.
     stay = anchor.stay
+
     def quality(p):
         return p.rating_out_of_five / 5 if p.rating_out_of_five is not None else 0.5
+
     gain = sum(item["benefit"] for item in chosen)
     components = {
         "stay": 15 * quality(stay),
-        "evidence": 5 * (sum(bool(v) for v in (stay.booking_url, stay.photos, stay.description,
-                                              stay.rating_out_of_five is not None, stay.quote)) / 5),
+        "evidence": 5
+        * (
+            sum(
+                bool(v)
+                for v in (
+                    stay.booking_url,
+                    stay.photos,
+                    stay.description,
+                    stay.rating_out_of_five is not None,
+                    stay.quote,
+                )
+            )
+            / 5
+        ),
         "coverage": 10 * mean(bool(day["stops"]) for day in days),
         "convenience": 7 * mean(30 / (30 + s["travel_minutes"]) for s in stops) if stops else 0,
         "upgrades": 10 * gain / (100 + gain),
@@ -302,7 +399,11 @@ def score_experience(anchor, days, trip, prefs, fit, costs, chosen):
     for key, kinds in (("dining", DINING), ("activities", OUTINGS)):
         values = [quality(p) for p in visits if p.kind in kinds]
         components[key] = 6.5 * mean(values) if values else 0
-    flights = [flight_quality(row["flight_offer"]) for row in anchor.costs["routes"] if row.get("flight_offer")]
+    flights = [
+        flight_quality(row["flight_offer"])
+        for row in anchor.costs["routes"]
+        if row.get("flight_offer")
+    ]
     if flights:
         # Flight improvements are already scored in upgrades; count the base fare here.
         components["convenience"] = (components["convenience"] + 7 * mean(flights) / 100) / 2

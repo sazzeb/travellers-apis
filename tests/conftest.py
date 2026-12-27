@@ -28,7 +28,11 @@ def post_search(tmp_path, monkeypatch, signed_in_traveler):
         build(tmp_path / "places.sqlite", records)
         response = client.post(
             "/api/v1/trips/search",
-            json={"builder": {"departure_from": "Dallas, TX", **builder}, "live_data": False, **extras},
+            json={
+                "builder": {"departure_from": "Dallas, TX", **builder},
+                "live_data": False,
+                **extras,
+            },
         )
         assert response.status_code == 200, response.text
         return response.json() if full_response else response.json()["recommendations"]

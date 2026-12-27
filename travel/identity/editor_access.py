@@ -23,12 +23,20 @@ def catalog_writer(credentials: HTTPAuthorizationCredentials | None = Depends(be
     try:
         token = credentials.credentials
         key = key_client(str(settings.oidc_jwks_url)).get_signing_key_from_jwt(token)
-        claims = jwt.decode(token, key.key, algorithms=["RS256"], issuer=settings.oidc_issuer,
-                            audience=settings.oidc_audience, options={"require": ["exp", "sub"]})
+        claims = jwt.decode(
+            token,
+            key.key,
+            algorithms=["RS256"],
+            issuer=settings.oidc_issuer,
+            audience=settings.oidc_audience,
+            options={"require": ["exp", "sub"]},
+        )
     except PyJWKClientConnectionError:
         raise HTTPException(503, "Identity provider unavailable") from None
     except jwt.PyJWTError:
-        raise HTTPException(401, "Invalid access token", headers={"WWW-Authenticate": "Bearer"}) from None
+        raise HTTPException(
+            401, "Invalid access token", headers={"WWW-Authenticate": "Bearer"}
+        ) from None
     scope = claims.get("scope", "")
     if not isinstance(scope, str) or "catalog:write" not in scope.split():
         raise HTTPException(403, "catalog:write scope required")

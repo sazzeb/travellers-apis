@@ -34,9 +34,7 @@ def key(value):
         " ".join(
             re.findall(
                 r"\w+",
-                unicodedata.normalize("NFKD", value.casefold())
-                .encode("ascii", "ignore")
-                .decode(),
+                unicodedata.normalize("NFKD", value.casefold()).encode("ascii", "ignore").decode(),
             )
         )
         or value.casefold()
@@ -71,15 +69,10 @@ def images(node, url):
             continue
         if im.find_parent(
             ["div", "span", "section", "li", "a", "ul"],
-            class_=re.compile(
-                r"facilit|logo|footer|social|icon(?![_-]chevron)|lang-switch", re.I
-            ),
+            class_=re.compile(r"facilit|logo|footer|social|icon(?![_-]chevron)|lang-switch", re.I),
         ):
             continue
-        if any(
-            str(im.get(k, "")).isdigit() and int(im[k]) < 100
-            for k in ("width", "height")
-        ):
+        if any(str(im.get(k, "")).isdigit() and int(im[k]) < 100 for k in ("width", "height")):
             continue
         srcset = im.get("data-srcset") or im.get("srcset", "")
         bg = re.search(r"""url\(['"]?([^'")]+)""", im.get("style", ""))
@@ -103,9 +96,7 @@ def images(node, url):
         if (
             photo
             and not DECOR.search(urlsplit(photo).path)
-            and not re.search(
-                r"/(?:i\d+|qr|deskIT|tabletIT|mobileIT)\.\w+$", urlsplit(photo).path
-            )
+            and not re.search(r"/(?:i\d+|qr|deskIT|tabletIT|mobileIT)\.\w+$", urlsplit(photo).path)
         ):
             if re.search(
                 r"(?:translate|language|award|logo|flag|sprite|icon)\b",

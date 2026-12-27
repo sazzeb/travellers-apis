@@ -1,4 +1,5 @@
 """Project provider files to the analytical schemas consumed by travel.datasets."""
+
 import argparse
 import os
 import tempfile
@@ -10,6 +11,7 @@ import pyarrow.parquet as pq
 
 from travel.analytics.releases import COLUMNS, Source
 from travel.core.settings import settings
+
 from .readers import records
 
 
@@ -27,10 +29,17 @@ def project(source, path, output):
                 for row in batch:
                     if any(value is None for value in row):
                         continue
-                    values.append(dict(zip(fields, [
-                        float(value) if kind == "DOUBLE" else str(value)
-                        for value, kind in zip(row, fields.values())
-                    ])))
+                    values.append(
+                        dict(
+                            zip(
+                                fields,
+                                [
+                                    float(value) if kind == "DOUBLE" else str(value)
+                                    for value, kind in zip(row, fields.values())
+                                ],
+                            )
+                        )
+                    )
                 writer.write_table(pa.Table.from_pylist(values, schema=schema))
         os.replace(target, output)
 

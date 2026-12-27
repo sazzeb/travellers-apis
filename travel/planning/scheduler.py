@@ -3,19 +3,25 @@
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import timedelta
+from typing import NamedTuple
 
+from travel.planning.day_windows import arrival_window, recovery_slots
+from travel.planning.optional_visits import (
+    add_arrival_suggestion,
+    add_optional_activities,
+)
 from travel.search.geography import normalize
 
 from .experience import VisitBudget, category, visit_price
 from .meal_suggestions import suggest_meals as suggest_meals
-from .places import DINING, OUTINGS
+from .places import DINING, OUTINGS, Place
 from .preferences import GROUPS
+from .slot_rules import RankedVisit, VisitPriority, eligible_themes, rank_visit
 from .visit_selection import eligible_places
 from .visit_slots import Slot, daily_slots
 from .visit_timing import (
     VisitDuration,
     VisitTiming,
-    checkin_start,
     clock,
     leg,
     opening_intervals,
@@ -23,19 +29,6 @@ from .visit_timing import (
     time_windows,
     visit_start,
 )
-
-CATEGORIES = {
-    "comedy",
-    "festival",
-    "music",
-    "museums",
-    "gallery",
-    "kayaking",
-    "hiking",
-    "beach",
-    "spa",
-    "exercise",
-}
 
 
 @dataclass
@@ -46,6 +39,15 @@ class Progress:
     themes: set = field(default_factory=set)
     covered: set = field(default_factory=set)
     groups: set = field(default_factory=set)
+
+
+class DaySchedule(NamedTuple):
+    outing_count: int
+    stops: list[dict]
+    hotel_breaks: list[dict]
+    last_place: Place
+    finish_minute: int
+    progress: Progress
 
 
 def ticket_reserve(tickets, prices, progress, day, last_day, start, deadline):
@@ -83,35 +85,43 @@ def itinerary(stay, places, trip, prefs, first_date, costs):
     timing = VisitTiming.from_preferences(prefs, time_rules, pace)
     walking, strict_hours, extra_buffer = timing.walking, timing.strict_hours, timing.buffer
     last_day = first_date + timedelta(days=trip.nights) if first_date else None
-    allowed, place_scores, place_reviews, place_themes = eligible_places(
-        places, trip, prefs
-    )
+    allowed, place_scores, place_reviews, place_themes = eligible_places(places, trip, prefs)
     budget = VisitBudget(costs, trip)
-    prices = {p.id: visit_price(p, trip.travelers) for p in allowed}
-    allowed = [p for p in allowed if budget.fits(p, prices[p.id])]
+    prices = {place.id: visit_price(place, trip.travelers) for place in allowed}
+    allowed = [place for place in allowed if budget.fits(place, prices[place.id])]
     # Give a first match in each requested category priority over repeating one.
-    matches = {p.id: prefs.matches(p, place_themes[p.id]) for p in allowed}
+    matches = {place.id: prefs.matches(place, place_themes[place.id]) for place in allowed}
     cheapest = {}
-    for p in allowed:
-        if p.kind == "event" or prices[p.id] is None:
+    for place in allowed:
+        if place.kind == "event" or prices[place.id] is None:
             continue
-        for group, _, _ in matches[p.id]:
-            if group in GROUPS and (group not in cheapest or prices[p.id] < prices[cheapest[group].id]):
-                cheapest[group] = p
-    tickets = [p for p in allowed if p.kind == "event" and prices[p.id] is not None
-               and (not weekdays or p.event_start.strftime("%A") in weekdays)
-               and earliest <= p.event_start.hour * 60 + p.event_start.minute <= latest]
+        for group, _, _ in matches[place.id]:
+            if group in GROUPS and (
+                group not in cheapest or prices[place.id] < prices[cheapest[group].id]
+            ):
+                cheapest[group] = place
+    tickets = [
+        place
+        for place in allowed
+        if place.kind == "event"
+        and prices[place.id] is not None
+        and (not weekdays or place.event_start.strftime("%A") in weekdays)
+        and earliest <= place.event_start.hour * 60 + place.event_start.minute <= latest
+    ]
     progress = Progress(budget)
     interval_rules = set(prefs.builder.labels("SHOPPING", "Visit preferences"))
     days = []
     arrival_options = []
     # Meals and dated shows cannot supply a future day's flexible outing quota.
     flexible_names = {
-        normalize(p.name).strip()
-        for p in allowed if p.kind in OUTINGS and not p.event_start and p.opening_windows != {}
+        normalize(place.name).strip()
+        for place in allowed
+        if place.kind in OUTINGS and not place.event_start and place.opening_windows != {}
     }
     dining_names = {
-        normalize(p.name).strip() for p in allowed if p.kind in DINING and p.opening_windows != {}
+        normalize(place.name).strip()
+        for place in allowed
+        if place.kind in DINING and place.opening_windows != {}
     }
 
     def schedule(slots, current, trial, *, recovery=False):
@@ -130,11 +140,20 @@ def itinerary(stay, places, trip, prefs, first_date, costs):
                 continue
             if dining and (meals >= meal_limit or (recovery and count < 2)):
                 continue
-            if count == limit - 1 and not dining and not slot.event and not late_arrival and any(
-                later.event and later.event.id not in used and later.start > slot.start
-                and earliest <= later.start <= latest and later.start < deadline
-                and (later.event.event_category or "event") not in used_themes
-                for later in slots
+            if (
+                count == limit - 1
+                and not dining
+                and not slot.event
+                and not late_arrival
+                and any(
+                    later.event
+                    and later.event.id not in used
+                    and later.start > slot.start
+                    and earliest <= later.start <= latest
+                    and later.start < deadline
+                    and (later.event.event_category or "event") not in used_themes
+                    for later in slots
+                )
             ):
                 continue
             optional = slot.label == "After check-in" and latest < current
@@ -143,121 +162,155 @@ def itinerary(stay, places, trip, prefs, first_date, costs):
             candidates = (
                 [slot.event]
                 if slot.event
-                else [p for p in allowed if p.kind in slot.kinds and not p.event_start]
+                else [
+                    place for place in allowed if place.kind in slot.kinds and not place.event_start
+                ]
             )
             best = None
             # Do not let a flexible stop consume the last funds for a requested show.
             hold = 0
             if prefs.wants_events and not slot.event and budget.remaining is not None:
                 hold = ticket_reserve(tickets, prices, trial, day, last_day, slot.start, deadline)
-            pending = {g: option for g, option in cheapest.items()
-                       if g not in covered_groups and option.id not in used}
-            for p in candidates:
-                if early_arrival and p.kind == "buy":
+            pending = {
+                group_name: option
+                for group_name, option in cheapest.items()
+                if group_name not in covered_groups and option.id not in used
+            }
+            for place in candidates:
+                if early_arrival and place.kind == "buy":
                     continue
-                new = matches[p.id] - covered
-                new_groups = {g for g, _, _ in new} - covered_groups
-                outstanding = {option.id: (category(option), round(prices[option.id] * 100))
-                               for g, option in pending.items() if g not in new_groups}
-                preserves = budget.preserves_choices(p, prices[p.id], hold, outstanding.values())
-                priority = (len(new_groups), preserves, len(new), place_scores[p.id])
-                if not recovery and best and not prefs.priorities and place_scores[p.id] < best[0][3]:
-                    break
-                if not recovery and best and priority < best[0][:4]:
-                    continue
-                if not budget.fits(p, prices[p.id], hold):
-                    continue
-                name = normalize(p.name).strip()
-                tags = place_themes[p.id]
-                if slot.label == "Beach day" and "beach" not in tags:
-                    continue
-                if trip.beach_day and "beach" in tags and p.kind in {"see", "do"} and slot.label != "Beach day":
-                    continue
-                once = (
-                    tags & CATEGORIES
-                    if p.kind not in {"buy", "eat", "drink"}
-                    else set()
+                new_matches = matches[place.id] - covered
+                new_groups = {group_name for group_name, _, _ in new_matches} - covered_groups
+                outstanding = {
+                    option.id: (category(option), round(prices[option.id] * 100))
+                    for group_name, option in pending.items()
+                    if group_name not in new_groups
+                }
+                preserves = budget.preserves_choices(
+                    place, prices[place.id], hold, outstanding.values()
                 )
-                if p.kind == "event":
-                    once.add(p.event_category or "event")
-                seen = used_themes if p.kind == "event" else daily_themes
-                if p.id in used or name in used_names or (once & seen and (not recovery or slot.event)):
-                    continue
-                if slot.label == "Exercise" and "exercise" not in tags:
-                    continue
+                priority = VisitPriority(
+                    len(new_groups), preserves, len(new_matches), place_scores[place.id]
+                )
                 if (
-                    slot.label in {"Breakfast", "Brunch"}
-                    and p.kind == "drink"
-                    and "coffee" not in tags
+                    not recovery
+                    and best
+                    and not prefs.priorities
+                    and place_scores[place.id] < best.priority.preference_score
                 ):
+                    break
+                if not recovery and best and priority < best.priority:
                     continue
-                duration = durations.minutes(p, slot.label)
+                if not budget.fits(place, prices[place.id], hold):
+                    continue
+                unique_themes = eligible_themes(
+                    place,
+                    slot,
+                    place_themes[place.id],
+                    beach_day=trip.beach_day,
+                    progress=trial,
+                    daily_themes=daily_themes,
+                    recovery=recovery,
+                )
+                if unique_themes is None:
+                    continue
+                duration = durations.minutes(place, slot.label)
                 if duration is None:
                     continue
-                travel, miles = leg(previous, p, walking)
+                travel, miles = leg(previous, place, walking)
                 if (
                     prefs.builder.max_leg_miles
-                    and max(miles, leg(p, stay, walking)[1])
-                    > prefs.builder.max_leg_miles
+                    and max(miles, leg(place, stay, walking)[1]) > prefs.builder.max_leg_miles
                 ):
                     continue
                 ready = max(slot.start, current + travel, earliest)
-                hours = opening_intervals(p, day)
-                start = visit_start(ready, duration, slot.latest if optional else min(slot.latest, latest), windows, hours)
+                hours = opening_intervals(place, day)
+                start = visit_start(
+                    ready,
+                    duration,
+                    slot.latest if optional else min(slot.latest, latest),
+                    windows,
+                    hours,
+                )
                 if start is None:
                     continue
                 end = start + duration
                 leave = end + (30 if slot.event else extra_buffer)
-                if leave + leg(p, stay, walking)[0] > deadline:
+                if leave + leg(place, stay, walking)[0] > deadline:
                     continue
                 known = hours is not None
                 needs_open = strict_hours or (
-                    p.kind == "buy"
+                    place.kind == "buy"
                     and interval_rules & {"Open on trip dates", "Open during my hours"}
                 )
                 if needs_open and not known:
                     continue
                 # Leave enough time for the next relevant fixed-start event.
-                if not slot.event and not late_arrival and any(
-                    s.event
-                    and budget.fits(s.event, prices[s.event.id])
-                    and s.start >= start
-                    and s.event.id not in used
-                    and not place_themes[s.event.id].intersection(used_themes)
-                    and current + leg(previous, s.event, walking)[0] <= s.start
-                    and leave + leg(p, s.event, walking)[0] > s.start
-                    for s in slots
-                    if s.start < leave + 180
+                if (
+                    not slot.event
+                    and not late_arrival
+                    and any(
+                        time_slot.event
+                        and budget.fits(time_slot.event, prices[time_slot.event.id])
+                        and time_slot.start >= start
+                        and time_slot.event.id not in used
+                        and not place_themes[time_slot.event.id].intersection(used_themes)
+                        and current + leg(previous, time_slot.event, walking)[0] <= time_slot.start
+                        and leave + leg(place, time_slot.event, walking)[0] > time_slot.start
+                        for time_slot in slots
+                        if time_slot.start < leave + 180
+                    )
                 ):
                     continue
-                score = (
-                    *priority,
-                    -len(place_reviews[p.id]),
-                    known is True,
-                    -int(travel / 15),
-                    bool(prices[p.id] is not None or p.published_price or p.menu_items),
-                    bool(p.website or p.booking_url or p.menu),
-                    (p.rating_out_of_five if p.rating_out_of_five is not None else 2.5) - travel / 30,
-                    -(prices[p.id] if prices[p.id] is not None else float("inf")),
-                    p.id,
+                score = rank_visit(
+                    priority,
+                    place,
+                    reviews=place_reviews[place.id],
+                    hours_known=known,
+                    travel_minutes=travel,
+                    price=prices[place.id],
                 )
                 if recovery and not dining and not slot.event:
                     # Finish promptly to leave room for the second distinct outing.
                     score = (-leave, *score)
                 if optional:
-                    arrival_options.append(((p.kind in OUTINGS, known, *score), p, start, end, leave, travel, miles, known))
+                    arrival_options.append(
+                        (
+                            (place.kind in OUTINGS, known, *score),
+                            place,
+                            start,
+                            end,
+                            leave,
+                            travel,
+                            miles,
+                            known,
+                        )
+                    )
                     continue
-                if best is None or score > best[0]:
-                    best = (score, p, once, start, end, leave, travel, miles, known)
+                if best is None or score > best.score:
+                    best = RankedVisit(
+                        score,
+                        priority,
+                        place,
+                        unique_themes,
+                        start,
+                        end,
+                        leave,
+                        travel,
+                        miles,
+                        known,
+                    )
             if not best:
                 continue
-            _, p, once, start, end, leave, travel, miles, known = best
-            budget.charge(p, prices[p.id])
-            covered.update(matches[p.id])
-            covered_groups.update(g for g, _, _ in matches[p.id])
+            place, unique_themes = best.place, best.themes
+            start, end, leave = best.start, best.end, best.leave
+            travel, miles, known = best.travel_minutes, best.miles, best.hours_known
+            budget.charge(place, prices[place.id])
+            covered.update(matches[place.id])
+            covered_groups.update(group_name for group_name, _, _ in matches[place.id])
             if visits:
                 back, back_miles = leg(previous, stay, walking)
-                onward, onward_miles = leg(stay, p, walking)
+                onward, onward_miles = leg(stay, place, walking)
                 back_at = current + back
                 if start - onward - back_at >= 90:
                     breaks.append(
@@ -274,7 +327,7 @@ def itinerary(stay, places, trip, prefs, first_date, costs):
             visits.append(
                 {
                     "label": slot.label,
-                    "estimated_party_price_usd": prices[p.id],
+                    "estimated_party_price_usd": prices[place.id],
                     "from_id": previous.id,
                     "depart": clock(start - travel),
                     "travel_minutes": travel,
@@ -283,25 +336,21 @@ def itinerary(stay, places, trip, prefs, first_date, costs):
                     "end": clock(end),
                     "leave": clock(leave),
                     "hours_status": "listed" if known else "confirm_with_venue",
-                    "end_time_estimated": not bool(p.event_end),
-                    "needs_confirmation": place_reviews[p.id],
-                    "place": p,
+                    "end_time_estimated": not bool(place.event_end),
+                    "needs_confirmation": place_reviews[place.id],
+                    "place": place,
                 }
             )
-            previous, current = p, leave
-            used.add(p.id)
-            used_names.add(normalize(p.name).strip())
-            used_themes.update(once)
-            daily_themes.update(once)
-            count += int(p.kind in OUTINGS)
-            meals += int(p.kind in DINING)
-        return count, visits, breaks, previous, current, trial
+            previous, current = place, leave
+            used.add(place.id)
+            used_names.add(normalize(place.name).strip())
+            used_themes.update(unique_themes)
+            daily_themes.update(unique_themes)
+            count += int(place.kind in OUTINGS)
+            meals += int(place.kind in DINING)
+        return DaySchedule(count, visits, breaks, previous, current, trial)
 
-    flights = [r["flight_offer"].outbound.arrival_local for r in costs["routes"] if r.get("flight_offer")]
-    landing = max(flights, default=None)
-    arrival_index = max(0, (landing.date() - first_date).days) if landing and first_date else 0
-    checkin = checkin_start(stay.checkin)
-    arrival_time = landing.hour * 60 + landing.minute if landing else (checkin if checkin is not None else 960)
+    arrival_index, arrival_time, checkin = arrival_window(stay, costs, first_date)
     wake_after = 0
     gaps = []
     for index in range(trip.nights + 1):
@@ -317,8 +366,13 @@ def itinerary(stay, places, trip, prefs, first_date, costs):
         deadline = checkout_time if departure else 26 * 60
         if trip.mornings_only:
             deadline = min(deadline, 720)
-        beach_day = (trip.beach_day and not (arrival or departure) and "beach" not in progress.themes
-                     and "Under 1 hour" not in time_rules and not durations.one_to_two_hours)
+        beach_day = (
+            trip.beach_day
+            and not (arrival or departure)
+            and "beach" not in progress.themes
+            and "Under 1 hour" not in time_rules
+            and not durations.one_to_two_hours
+        )
         slots = daily_slots(allowed, day, prefs, pace, time_rules, beach_day, trip.mornings_only)
         if index < arrival_index or (weekdays and day and day.strftime("%A") not in weekdays):
             slots = []
@@ -329,7 +383,7 @@ def itinerary(stay, places, trip, prefs, first_date, costs):
             # A 14:00 arrival still has two outings available around dinner.
             slots.append(Slot(990, 1130, {"see", "do"}))
             slots.append(Slot(1200, 1320, {"see", "do"}))
-            slots.sort(key=lambda s: (s.start, s.event is None))
+            slots.sort(key=lambda time_slot: (time_slot.start, time_slot.event is None))
         remaining = len(flexible_names - progress.names)
         future_days = trip.nights - index
         if late_arrival and slots and not trip.mornings_only:
@@ -338,7 +392,7 @@ def itinerary(stay, places, trip, prefs, first_date, costs):
             choices = [{"see", "do"}, DINING]
             if remaining <= 2 * future_days:
                 choices.reverse()
-            slots = [s for s in slots if s.event] + [
+            slots = [time_slot for time_slot in slots if time_slot.event] + [
                 Slot(current, 1320, kinds, label="After check-in") for kinds in choices
             ]
         # With sparse inventory, leave at least one outing and meal for each
@@ -346,7 +400,7 @@ def itinerary(stay, places, trip, prefs, first_date, costs):
         future_full = max(0, future_days - 1)
         meal_limit = max(1, len(dining_names - progress.names) - future_full)
         available = min(max(2, remaining - 2 * future_days), max(1, remaining - future_full))
-        limit = min(4, available + sum(s.event is not None for s in slots))
+        limit = min(4, available + sum(time_slot.event is not None for time_slot in slots))
         if early_arrival or departure:
             limit = 2
         if late_arrival:
@@ -355,24 +409,24 @@ def itinerary(stay, places, trip, prefs, first_date, costs):
         # or category preference squeezed out an outing, retry from the same
         # budget and route. Never commit the losing attempt's costs or venues.
         plan = schedule(slots, current, deepcopy(progress))
-        if plan[0] < minimum and remaining:
-            retry = [s for s in slots if s.event or s.kinds <= DINING or s.label == "Beach day"]
-            for _ in range(2):
-                retry.append(Slot(max(current, earliest), min(1320, latest), {"see", "do", "buy"}))
-            # When breakfast displaced a second morning visit, offer a meal
-            # after both outings if the time and return constraints allow it.
-            if durations.short and not trip.mornings_only and 660 <= latest <= 720:
-                if latest >= 690:
-                    retry.append(Slot(690, latest, {"eat"}, label="Lunch"))
-                else:
-                    retry.append(Slot(660, latest, DINING, label="Brunch"))
-            retry.sort(key=lambda s: (s.start, s.event is None))
+        if plan.outing_count < minimum and remaining:
+            retry = recovery_slots(
+                slots,
+                current,
+                earliest,
+                latest,
+                allow_lunch=durations.short and not trip.mornings_only,
+            )
             alternative = schedule(retry, current, deepcopy(progress), recovery=True)
             preserves_events = not prefs.wants_events or (
-                sum(v["place"].kind == "event" for v in alternative[1])
-                >= sum(v["place"].kind == "event" for v in plan[1])
+                sum(visit["place"].kind == "event" for visit in alternative.stops)
+                >= sum(visit["place"].kind == "event" for visit in plan.stops)
             )
-            if alternative[0] > plan[0] and plan[-1].groups <= alternative[-1].groups and preserves_events:
+            if (
+                alternative.outing_count > plan.outing_count
+                and plan.progress.groups <= alternative.progress.groups
+                and preserves_events
+            ):
                 plan = alternative
         count, visits, breaks, previous, current, progress = plan
         if count < minimum:
@@ -384,15 +438,13 @@ def itinerary(stay, places, trip, prefs, first_date, costs):
                 "day": index + 1,
                 "date": day,
                 "morning": next(
-                    (v["place"].name for v in visits if v["start"] < "12:00"), "Open"
+                    (visit["place"].name for visit in visits if visit["start"] < "12:00"), "Open"
                 ),
                 "afternoon": "Open for rest or naps"
                 if trip.mornings_only
                 else "See timed stops or use free time",
                 "arrival": clock(arrival_time) if arrival else None,
-                "checkin": clock(checkin if checkin is not None else 960)
-                if arrival
-                else None,
+                "checkin": clock(checkin if checkin is not None else 960) if arrival else None,
                 "checkout": clock(checkout_time) if departure else None,
                 "stops": visits,
                 "activity_count": count,
@@ -412,45 +464,18 @@ def itinerary(stay, places, trip, prefs, first_date, costs):
                 else "free time; no suitable distinct stop in this window",
             }
         )
-    budget, used, used_names = progress.budget, progress.used, progress.names
-
-    # A narrow start window or checkout can make two timed visits impossible.
-    # Offer unused inventory separately, never as a scheduled visit or charge.
-    for index, missing, early in gaps:
-        d = days[index]
-        for p in allowed:
-            if p.kind not in {"see", "do", "buy"} or (early and p.kind == "buy"):
-                continue
-            name = normalize(p.name).strip()
-            if p.id in used or name in used_names or not budget.fits(p, prices[p.id]):
-                continue
-            hours = opening_intervals(p, d["date"])
-            if hours == [] or (hours is None and (strict_hours or (
-                p.kind == "buy" and interval_rules & {"Open on trip dates", "Open during my hours"}
-            ))):
-                continue
-            if prefs.builder.max_leg_miles and leg(stay, p, walking)[1] > prefs.builder.max_leg_miles:
-                continue
-            d["activity_ideas"].append({"place": p, "estimated_party_price_usd": prices[p.id]})
-            used.add(p.id)
-            used_names.add(name)
-            if len(d["activity_ideas"]) == missing:
-                break
-        if len(d["activity_ideas"]) < missing:
-            d["status"] = "Fewer than two distinct activities available for this day."
-
-    # Outside the chosen start window, offer a distinct idea for opt-in only.
-    # It must neither displace an in-window venue nor spend the trip budget.
-    for _, p, start, end, leave, travel, miles, known in sorted(arrival_options, key=lambda x: x[0], reverse=True):
-        if p.id in used or normalize(p.name).strip() in used_names or not budget.fits(p, prices[p.id]):
-            continue
-        days[arrival_index]["arrival_suggestion"] = {
-            "label": "After check-in", "place": p, "start": clock(start),
-            "end": clock(end), "leave": clock(leave), "from_id": stay.id,
-            "depart": clock(start - travel), "travel_minutes": travel,
-            "estimated_miles": miles, "estimated_party_price_usd": prices[p.id],
-            "hours_status": "listed" if known else "confirm_with_venue",
-            "end_time_estimated": True, "needs_confirmation": place_reviews[p.id],
-        }
-        break
+    add_optional_activities(
+        days,
+        gaps,
+        allowed,
+        stay,
+        progress,
+        prices,
+        timing,
+        interval_rules,
+        prefs.builder.max_leg_miles,
+    )
+    add_arrival_suggestion(
+        days, arrival_index, arrival_options, stay, progress, prices, place_reviews
+    )
     return days

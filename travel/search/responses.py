@@ -1,8 +1,11 @@
 """Public API contract: unknown values remain nullable rather than becoming zero."""
-from pydantic import BaseModel, Field
-from .intent import Constraints
-from .flights import FlightOffer
+
 from datetime import date
+
+from pydantic import BaseModel, Field
+
+from .flights import FlightOffer
+from .intent import Constraints
 
 
 class RouteEstimate(BaseModel):

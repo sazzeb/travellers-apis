@@ -45,9 +45,7 @@ def suggest_meals(plan, places, trip, prefs):
     diets = prefs.builder.labels("FOOD_DRINK", "Dietary needs")
     rules = set(prefs.builder.labels("ACTIVITY_TIMES"))
     weekdays = prefs.builder.labels("ACTIVITY_TIMES", "Days of week")
-    timing = VisitTiming.from_preferences(
-        prefs, rules, prefs.builder.labels("TRIP_STYLE")
-    )
+    timing = VisitTiming.from_preferences(prefs, rules, prefs.builder.labels("TRIP_STYLE"))
     walking, strict, buffer = timing.walking, timing.strict_hours, timing.buffer
     cap = prefs.builder.max_leg_miles
     prices = {p.id: visit_price(p, trip.travelers) for p in dining}
@@ -82,9 +80,7 @@ def suggest_meals(plan, places, trip, prefs):
             visits.append(d["arrival_suggestion"])
         used_today = {normalize(s["place"].name) for s in visits}
         present = {s["label"] for s in visits if s["place"].kind in DINING}
-        if any(
-            s["label"] == "After check-in" and s["place"].kind == "eat" for s in visits
-        ):
+        if any(s["label"] == "After check-in" and s["place"].kind == "eat" for s in visits):
             present.add("Dinner")
         for label, earliest, latest, duration in periods:
             if label in present or earliest >= deadline or latest < ready:
@@ -96,9 +92,7 @@ def suggest_meals(plan, places, trip, prefs):
                 name = normalize(p.name)
                 if name in used_today or not budget.fits(p, prices[p.id]):
                     continue
-                if p.kind == "drink" and (
-                    label != "Breakfast" or "coffee" not in tags[p.id]
-                ):
+                if p.kind == "drink" and (label != "Breakfast" or "coffee" not in tags[p.id]):
                     continue
                 hours = opening_intervals(p, date)
                 if hours == [] or (hours is None and strict):
@@ -106,11 +100,7 @@ def suggest_meals(plan, places, trip, prefs):
                 previous, available = stay, ready
                 for following in [*visits, None]:
                     next_place = following["place"] if following else stay
-                    until = (
-                        parse_clock(following["start"].split()[0])
-                        if following
-                        else deadline
-                    )
+                    until = parse_clock(following["start"].split()[0]) if following else deadline
                     inbound, miles_in = leg(previous, p, walking)
                     outbound, miles_out = leg(p, next_place, walking)
                     start = visit_start(
@@ -120,14 +110,10 @@ def suggest_meals(plan, places, trip, prefs):
                         [(earliest, until - outbound - buffer)],
                         hours,
                     )
-                    if start is not None and (
-                        not cap or max(miles_in, miles_out) <= cap
-                    ):
+                    if start is not None and (not cap or max(miles_in, miles_out) <= cap):
                         breakfast = label == "Breakfast" and bool(
                             tags[p.id] & {"coffee", "breakfast", "bakery", "cafe"}
-                            or re.search(
-                                r"café|cafe|bakery|coffee|boulangerie", p.name, re.I
-                            )
+                            or re.search(r"café|cafe|bakery|coffee|boulangerie", p.name, re.I)
                         )
                         rank = (
                             name not in chosen,

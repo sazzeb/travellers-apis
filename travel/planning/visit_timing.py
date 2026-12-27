@@ -71,9 +71,7 @@ def opening_intervals(place, day):
             if (day.weekday() - a) % 7 > (b - a) % 7:
                 continue
             intervals = []
-            for left, right in re.findall(
-                r"(\d{1,2}:\d{2})\s*[-–]\s*(\d{1,2}:\d{2})", match[3]
-            ):
+            for left, right in re.findall(r"(\d{1,2}:\d{2})\s*[-–]\s*(\d{1,2}:\d{2})", match[3]):
                 start, end = parse_clock(left), parse_clock(right)
                 if start is None or end is None or start == end:
                     return None

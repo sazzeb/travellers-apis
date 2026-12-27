@@ -82,9 +82,7 @@ def venue_urls(p):
         urls = [p.booking_url, p.website, p.source]
     return list(
         dict.fromkeys(
-            u
-            for v in urls
-            if (u := link(v)) and not urlsplit(u).path.lower().endswith(".pdf")
+            u for v in urls if (u := link(v)) and not urlsplit(u).path.lower().endswith(".pdf")
         )
     )
 
@@ -167,9 +165,7 @@ def page_photos(soup, url, p):
         if not src or src in found:
             return
         path = urlsplit(src).path
-        if DECOR.search(
-            re.sub(r"poster[-.]", "", path, flags=re.I) if p.kind == "event" else path
-        ):
+        if DECOR.search(re.sub(r"poster[-.]", "", path, flags=re.I) if p.kind == "event" else path):
             return
         if re.search(
             r"(?:\.pdf|\.mp4|\.webm)$|qr[-_]?code|cookie|banner[-_]ad|gravatar|/icons?/|newsletter|geschenkidee|gift[-_]?card|captcha|recaptcha|menue_angebote|cookieconsent|whatsapp|google[-_]?maps|/maps/|site[-_]?default",
@@ -183,9 +179,7 @@ def page_photos(soup, url, p):
     event_nodes = matching = False
     for node in structured_nodes(soup):
         if p.kind == "event":
-            if not any(
-                str(t).lower().endswith("event") for t in values(node.get("@type"))
-            ):
+            if not any(str(t).lower().endswith("event") for t in values(node.get("@type"))):
                 continue
             event_nodes = True
             if not matches_event(node, p):
@@ -195,9 +189,7 @@ def page_photos(soup, url, p):
             continue
         for photo in values(node.get("image")):
             include(photo)
-    if p.kind == "event" and (
-        (event_nodes and not matching) or key(p.name) not in title
-    ):
+    if p.kind == "event" and ((event_nodes and not matching) or key(p.name) not in title):
         return found[:3]
     # Never use a general event calendar's neighbouring posters.
     for meta in soup.select(
@@ -224,9 +216,7 @@ def structured(soup, p, url):
             if "menuitem" not in types or not name or EXCLUDE.search(name):
                 continue
         elif p.kind == "event":
-            if not any(t.endswith("event") for t in types) or not matches_event(
-                node, p
-            ):
+            if not any(t.endswith("event") for t in types) or not matches_event(node, p):
                 continue
         elif not types.intersection(
             {
@@ -296,9 +286,7 @@ def price_lines(soup):
                 break
             if re.search(
                 r"[^\W\d_]{3,}",
-                re.sub(
-                    r"\b(?:USD|EUR|GBP|CHF|CAD|AUD|JPY|euros?)\b", "", line, flags=re.I
-                ),
+                re.sub(r"\b(?:USD|EUR|GBP|CHF|CAD|AUD|JPY|euros?)\b", "", line, flags=re.I),
             ):
                 yield el, line
                 break
@@ -314,9 +302,7 @@ def price_lines(soup):
 
 
 def extract(html, url, p, *, menu_page=False):
-    soup = (
-        html if isinstance(html, BeautifulSoup) else BeautifulSoup(html, "html.parser")
-    )
+    soup = html if isinstance(html, BeautifulSoup) else BeautifulSoup(html, "html.parser")
     if result := structured(soup, p, url):
         return result, []
     dining = p.kind in DINING
@@ -329,11 +315,7 @@ def extract(html, url, p, *, menu_page=False):
         label = text(a) + " " + urlsplit(href).path.replace("-", " ")
         if dining and SPECIAL_MENU.search(label + " " + urlsplit(href).query):
             continue
-        if (
-            cue.search(label)
-            and not EXCLUDE.search(label)
-            and not href.lower().endswith(".pdf")
-        ):
+        if cue.search(label) and not EXCLUDE.search(label) and not href.lower().endswith(".pdf"):
             links.append(href)
     # Do not scrape an unrelated show's amount from a general event calendar.
     if p.kind == "event":
@@ -343,9 +325,7 @@ def extract(html, url, p, *, menu_page=False):
             for node in structured_nodes(soup)
             if any(str(t).lower().endswith("event") for t in values(node.get("@type")))
         ]
-        if key(p.name) not in title or any(
-            not matches_event(node, p) for node in events
-        ):
+        if key(p.name) not in title or any(not matches_event(node, p) for node in events):
             return None, []
         links = []
     menu_page = menu_page or bool(
@@ -380,7 +360,5 @@ def extract(html, url, p, *, menu_page=False):
         if ENTRY.search(line) and not re.search(
             r"\b(?:groups?|groupes?|gruppen)\b", urlsplit(url).path, re.I
         ):
-            return tag(
-                line, "Ticket listing" if p.kind == "event" else "Admission", url
-            ), links
+            return tag(line, "Ticket listing" if p.kind == "event" else "Admission", url), links
     return None, list(dict.fromkeys(links))

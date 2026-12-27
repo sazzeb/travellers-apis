@@ -1,5 +1,6 @@
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_validator
 
+
 class Place(BaseModel):
     model_config = ConfigDict(from_attributes=True, str_strip_whitespace=True, allow_inf_nan=False)
     name: str = Field(min_length=1, max_length=120)
@@ -25,5 +26,3 @@ class VectorQuery(BaseModel):
 
 class PlaceIn(Place):
     vector: VectorQuery | None = None
-
-

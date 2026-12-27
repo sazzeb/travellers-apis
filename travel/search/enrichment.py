@@ -1,4 +1,5 @@
 """Bounded live enrichment. No traveler details or free-text prompts leave the API."""
+
 import calendar
 import json
 import sqlite3
@@ -13,9 +14,10 @@ from urllib.request import urlopen
 
 from fastapi import HTTPException
 
-from travel.catalog.events import discovery_events
 from travel.catalog.event_store import offline_events, store_path
+from travel.catalog.events import discovery_events
 from travel.core.settings import settings
+
 from .geography import normalize
 
 
@@ -24,27 +26,42 @@ def music_sample(country, month, year, cache_hour, snapshot_revision=None):
     first = date(year, month or 1, 1)
     last = date(year, month or 12, calendar.monthrange(year, month or 12)[1])
     if snapshot_revision is not None:
-        rows = offline_events(country=country, start=first.isoformat(), end=last.isoformat(),
-                              segment="music")
+        rows = offline_events(
+            country=country, start=first.isoformat(), end=last.isoformat(), segment="music"
+        )
     else:
-        rows = discovery_events({
-            "countryCode": country, "classificationName": "Music", "size": 200,
-            "localStartDateTime": f"{first}T00:00:00,{last}T23:59:59",
-        })
+        rows = discovery_events(
+            {
+                "countryCode": country,
+                "classificationName": "Music",
+                "size": 200,
+                "localStartDateTime": f"{first}T00:00:00,{last}T23:59:59",
+            }
+        )
     found = {}
     for event in rows:
-        if event.get("dates", {}).get("status", {}).get("code") in {"cancelled", "canceled", "postponed"}:
+        if event.get("dates", {}).get("status", {}).get("code") in {
+            "cancelled",
+            "canceled",
+            "postponed",
+        }:
             continue
         for venue in event.get("_embedded", {}).get("venues", []):
             city = normalize(venue.get("city", {}).get("name") or "")
             if not city or not venue.get("name"):
                 continue
             state = venue.get("state", {}).get("stateCode", "")
-            found.setdefault((city, state if country == "US" else ""), {
-                "name": event["name"], "venue": venue["name"], "url": event.get("url"),
-                "availability_url": f"/api/v1/events/{event['id']}/availability",
-                "ticket_availability": "unknown",
-                "date": event["dates"]["start"].get("localDate")})
+            found.setdefault(
+                (city, state if country == "US" else ""),
+                {
+                    "name": event["name"],
+                    "venue": venue["name"],
+                    "url": event.get("url"),
+                    "availability_url": f"/api/v1/events/{event['id']}/availability",
+                    "ticket_availability": "unknown",
+                    "date": event["dates"]["start"].get("localDate"),
+                },
+            )
     return found
 
 
@@ -68,15 +85,21 @@ def events_for(trip, live):
 
 def trip_origin_cities(trip):
     from .airports import departure_city
+
     return [departure_city(group.city) for group in trip.origins]
 
 
 @lru_cache(maxsize=128)
 def weather_month(points, year, month):
     end_day = calendar.monthrange(year, month)[1]
-    params = {"latitude": ",".join(str(p[0]) for p in points), "longitude": ",".join(str(p[1]) for p in points),
-              "start_date": f"{year}-{month:02d}-01", "end_date": f"{year}-{month:02d}-{end_day}",
-              "daily": "temperature_2m_min,temperature_2m_max", "timezone": "auto"}
+    params = {
+        "latitude": ",".join(str(p[0]) for p in points),
+        "longitude": ",".join(str(p[1]) for p in points),
+        "start_date": f"{year}-{month:02d}-01",
+        "end_date": f"{year}-{month:02d}-{end_day}",
+        "daily": "temperature_2m_min,temperature_2m_max",
+        "timezone": "auto",
+    }
     host = "archive-api.open-meteo.com"
     if settings.open_meteo_api_key:
         host = "customer-archive-api.open-meteo.com"
@@ -97,7 +120,9 @@ def typical_weather(bases, month):
     last = date.today().year - 1
     samples = {base.key: [] for base in bases}
     with ThreadPoolExecutor(max_workers=3) as pool:
-        futures = {y: pool.submit(weather_month, points, y, month) for y in range(last - 2, last + 1)}
+        futures = {
+            y: pool.submit(weather_month, points, y, month) for y in range(last - 2, last + 1)
+        }
         for year, future in futures.items():
             try:
                 for base, day in zip(bases, future.result(), strict=True):
@@ -107,6 +132,13 @@ def typical_weather(bases, month):
                         samples[base.key].append((year, mean(low), mean(high)))
             except (OSError, ValueError, TypeError, KeyError):
                 continue
-    return {key: {"years": [r[0] for r in rows], "mean_daily_low_c": round(mean(r[1] for r in rows), 1),
-                  "mean_daily_high_c": round(mean(r[2] for r in rows), 1), "source": "Open-Meteo archive"}
-            for key, rows in samples.items() if rows}
+    return {
+        key: {
+            "years": [r[0] for r in rows],
+            "mean_daily_low_c": round(mean(r[1] for r in rows), 1),
+            "mean_daily_high_c": round(mean(r[2] for r in rows), 1),
+            "source": "Open-Meteo archive",
+        }
+        for key, rows in samples.items()
+        if rows
+    }

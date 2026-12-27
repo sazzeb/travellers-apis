@@ -35,11 +35,14 @@ class Quote(BaseModel):
 
 class Upgrade(BaseModel):
     """Mutually exclusive, incremental options for the same stay or visit and times."""
+
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     name: str = Field(min_length=1)
     extra_usd: float = Field(ge=0, le=1e7)
     unit: Literal["person", "room_night", "party"]
-    benefit: int = Field(ge=1, le=100, description="Curated incremental quality points, independent of price")
+    benefit: int = Field(
+        ge=1, le=100, description="Curated incremental quality points, independent of price"
+    )
     tags: list[str] = Field(default_factory=list)
 
 
@@ -108,10 +111,6 @@ class Place(BaseModel):
     @model_validator(mode="after")
     def validate_hours(self):
         for weekday, intervals in (self.opening_windows or {}).items():
-            if weekday not in range(1, 8) or any(
-                not 0 <= a < b <= 1440 for a, b in intervals
-            ):
-                raise ValueError(
-                    "Use ISO weekdays and same-day opening intervals in minutes"
-                )
+            if weekday not in range(1, 8) or any(not 0 <= a < b <= 1440 for a, b in intervals):
+                raise ValueError("Use ISO weekdays and same-day opening intervals in minutes")
         return self

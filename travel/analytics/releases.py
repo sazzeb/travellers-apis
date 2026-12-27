@@ -1,4 +1,5 @@
 """Build an atomic, read-only recommendation store from complete provider releases."""
+
 import argparse
 import hashlib
 import json
@@ -91,9 +92,13 @@ def ingest(db, release, paths):
     keys = list(COLUMNS[source])[:1]
     if source in (Source.openstreetmap, Source.open_meteo):
         keys = list(COLUMNS[source])[:2]
-    if db.sql(f"SELECT 1 FROM staged GROUP BY {','.join(keys)} HAVING count(*)>1 LIMIT 1").fetchone():
+    if db.sql(
+        f"SELECT 1 FROM staged GROUP BY {','.join(keys)} HAVING count(*)>1 LIMIT 1"
+    ).fetchone():
         raise ValueError(f"{source}: duplicate analytical record")
-    grid = "least(359,floor((latitude+90)*2))::INT AS y, least(719,floor((longitude+180)*2))::INT AS x"
+    grid = (
+        "least(359,floor((latitude+90)*2))::INT AS y, least(719,floor((longitude+180)*2))::INT AS x"
+    )
     if source == Source.unesco:
         query = f"SELECT *, {grid} FROM staged"
     elif source == Source.open_meteo:
@@ -106,8 +111,10 @@ def ingest(db, release, paths):
         query = f"SELECT {grid}, count(*) AS n FROM staged GROUP BY ALL"
     db.execute(f"CREATE TABLE {source} AS {query}")
     db.execute("DROP TABLE staged")
-    db.execute("INSERT INTO releases VALUES (?,?,?,?)",
-               [str(source), release.version, release.scope, release.inventory_url])
+    db.execute(
+        "INSERT INTO releases VALUES (?,?,?,?)",
+        [str(source), release.version, release.scope, release.inventory_url],
+    )
 
 
 def build(manifest_path: Path, output: Path):
@@ -116,14 +123,20 @@ def build(manifest_path: Path, output: Path):
     with tempfile.TemporaryDirectory(dir=output.parent) as scratch:
         staged = Path(scratch) / "release.duckdb"
         with duckdb.connect(str(staged)) as db:
-            db.execute("CREATE TABLE releases(source VARCHAR PRIMARY KEY, version VARCHAR, scope VARCHAR, inventory VARCHAR)")
+            db.execute(
+                "CREATE TABLE releases(source VARCHAR PRIMARY KEY, version VARCHAR, scope VARCHAR, inventory VARCHAR)"
+            )
             for release in manifest.releases:
                 # Independent provider listing, normalized to {relative object path: bytes}.
                 inventory = json.loads((manifest_path.parent / release.inventory).read_bytes())
-                actual = {asset.path.as_posix(): (manifest_path.parent / asset.path).stat().st_size
-                          for asset in release.raw}
+                actual = {
+                    asset.path.as_posix(): (manifest_path.parent / asset.path).stat().st_size
+                    for asset in release.raw
+                }
                 if actual != inventory:
-                    raise ValueError(f"{release.source}: raw files do not match the release inventory")
+                    raise ValueError(
+                        f"{release.source}: raw files do not match the release inventory"
+                    )
                 verified_paths(manifest_path.parent, release.raw)
                 ingest(db, release, verified_paths(manifest_path.parent, release.parquet))
         os.replace(staged, output)

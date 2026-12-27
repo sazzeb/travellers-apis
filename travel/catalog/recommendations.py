@@ -25,12 +25,16 @@ class Recommendation(BaseModel):
 
 
 @router.get("/recommendations", response_model=list[Recommendation])
-def recommendations(day: date, interest: Literal["culture", "events", "explore"] = "explore",
-                    limit: Annotated[int, Query(ge=1, le=100)] = 10):
+def recommendations(
+    day: date,
+    interest: Literal["culture", "events", "explore"] = "explore",
+    limit: Annotated[int, Query(ge=1, le=100)] = 10,
+):
     if not STORE.is_file():
         raise HTTPException(503, "A complete seven-source release has not been published")
     with duckdb.connect(str(STORE), read_only=True) as db:
-        result = db.execute("""
+        result = db.execute(
+            """
             WITH signals AS (
                 SELECT u.site_id,u.name,u.latitude,u.longitude,
                        w.mild_fraction AS mild_weather_probability,
@@ -47,7 +51,15 @@ def recommendations(day: date, interest: Literal["culture", "events", "explore"]
                 + ln(1+heritage_entities)*? + ln(1+events)*?
                 + (ln(1+places)+ln(1+mapped_places)+ln(1+amenities))*?/3 AS score
             FROM signals ORDER BY score DESC,site_id LIMIT ?
-        """, [day, day.month, 2 if interest == "culture" else 1,
-              2 if interest == "events" else 1, 2 if interest == "explore" else 1, limit])
+        """,
+            [
+                day,
+                day.month,
+                2 if interest == "culture" else 1,
+                2 if interest == "events" else 1,
+                2 if interest == "explore" else 1,
+                limit,
+            ],
+        )
         columns = [column[0] for column in result.description]
         return [dict(zip(columns, row)) for row in result.fetchall()]

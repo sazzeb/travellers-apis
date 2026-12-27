@@ -14,12 +14,8 @@ class Slot:
     label: str = "Activity"
 
 
-def daily_slots(
-    allowed, day, prefs, pace, time_rules, beach_day=False, mornings_only=False
-):
-    slots = (
-        [Slot(390, 470, {"do"}, label="Exercise")] if "exercise" in prefs.themes else []
-    )
+def daily_slots(allowed, day, prefs, pace, time_rules, beach_day=False, mornings_only=False):
+    slots = [Slot(390, 470, {"do"}, label="Exercise")] if "exercise" in prefs.themes else []
     slots += [
         Slot(510, 610, DINING, label="Breakfast"),
         Slot(600, 750, {"see", "do", "buy"}),

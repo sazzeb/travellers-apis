@@ -9,9 +9,7 @@ from .scheduler import itinerary
 from .stay_details import guide_room_notes
 
 
-def render_plan(
-    anchor, places, trip, prefs, first, weather, local, event_status, days=None
-):
+def render_plan(anchor, places, trip, prefs, first, weather, local, event_status, days=None):
     s = anchor.stay
     if days is None:
         days = itinerary(s, places, trip, prefs, first, anchor.costs)
@@ -20,11 +18,7 @@ def render_plan(
     for day in days:
         for stop in day["stops"]:
             place = stop["place"]
-            if (
-                place.kind in OUTINGS
-                and "morning" in prefs.themes
-                and stop["start"] < "12:00"
-            ):
+            if place.kind in OUTINGS and "morning" in prefs.themes and stop["start"] < "12:00":
                 evidence.setdefault("morning", place.name)
             if "culture" in prefs.themes and themes(place) & {
                 "museums",
@@ -50,15 +44,11 @@ def render_plan(
             if tag not in values:
                 values.append(tag)
     missing = (prefs.themes - set(evidence)) | anchor.unknown
-    fit = trip_fit(
-        s, visits, prefs, anchor.price_basis == "dated supplier quote", evidence
-    )
+    fit = trip_fit(s, visits, prefs, anchor.price_basis == "dated supplier quote", evidence)
     experience = score_experience(anchor, days, trip, prefs, fit, costs, chosen)
     experience["matched_filters"] = matched
     if costs.get("shopping_allowance_usd"):
-        flags.append(
-            "Shopping allowance is for party purchases, not a verified merchandise price."
-        )
+        flags.append("Shopping allowance is for party purchases, not a verified merchandise price.")
     if experience["upgrades"]:
         flags.append(
             "Selected upgrades are incremental estimates, not included in any base supplier quote."
@@ -69,19 +59,12 @@ def render_plan(
         flags.append(
             f"Lodging cost basis: {anchor.price_basis}. Room availability, fees and bookability are not verified."
         )
-    if (
-        trip.hotel_cap_usd
-        and anchor.costs["nightly_allowance_per_unit"] > trip.hotel_cap_usd
-    ):
-        flags.append(
-            f"Estimated nightly lodging exceeds the USD {trip.hotel_cap_usd:g} cap."
-        )
+    if trip.hotel_cap_usd and anchor.costs["nightly_allowance_per_unit"] > trip.hotel_cap_usd:
+        flags.append(f"Estimated nightly lodging exceeds the USD {trip.hotel_cap_usd:g} cap.")
     if anchor.unknown:
         flags.append("Needs review: " + ", ".join(sorted(anchor.unknown)))
     if costs["over_by"]:
-        flags.append(
-            f"Estimate exceeds the spendable budget by USD {costs['over_by']}."
-        )
+        flags.append(f"Estimate exceeds the spendable budget by USD {costs['over_by']}.")
     if not first:
         flags.append(
             "Dates are flexible. Fixed-date events and weekday opening hours need exact dates."
@@ -123,9 +106,7 @@ def render_plan(
     ):
         applied.update(canonical(v) for v in prefs.builder.labels(group, section))
     if first:
-        applied.update(
-            canonical(v) for v in prefs.builder.labels("ACTIVITY_TIMES", "Days of week")
-        )
+        applied.update(canonical(v) for v in prefs.builder.labels("ACTIVITY_TIMES", "Days of week"))
     if {"markets", "culture", "morning"} <= evidence.keys():
         applied.add("markets, culture and morning activities")
     if costs["budget_status"] == "within_estimated_budget":
@@ -143,9 +124,7 @@ def render_plan(
                 if v != "Custom amount" or prefs.builder.shopping_budget_usd is not None
             )
         scoped = {tag for g, _, tag in prefs.priorities if g == group}
-        unresolved = sorted(
-            labels - confirmed - (applied - scoped if group in GROUPS else applied)
-        )
+        unresolved = sorted(labels - confirmed - (applied - scoped if group in GROUPS else applied))
         if unresolved:
             reviewed[group] = unresolved
     event = next((p for p in visits if p.kind == "event"), None)

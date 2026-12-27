@@ -1,4 +1,5 @@
 """Learn domestic relative affordability and fare quantiles from lagged DOT market averages."""
+
 from dataclasses import dataclass
 from itertools import groupby
 
@@ -24,7 +25,13 @@ def train_fares(rows):
     for row in rows:
         a, b = market_name(row["city1"]), market_name(row["city2"])
         year, quarter = int(row["year"]), int(row["quarter"])
-        history[year, market_key(a, b, quarter)] = (a, b, int(row["nsmiles"]), float(row["fare"]), quarter)
+        history[year, market_key(a, b, quarter)] = (
+            a,
+            b,
+            int(row["nsmiles"]),
+            float(row["fare"]),
+            quarter,
+        )
     last = max(year for year, _ in history)
     observations = []
     lookup = {}
@@ -57,7 +64,9 @@ def train_fares(rows):
     x, y, grades, groups = arrays(train)
     vx, vy, vg, vs = arrays(valid)
     options = dict(num_leaves=15, n_estimators=70, n_jobs=2, verbosity=-1, random_state=42)
-    ranker = lgb.LGBMRanker(objective="lambdarank", **options).fit(x, grades, group=groups, feature_name=FEATURES)
+    ranker = lgb.LGBMRanker(objective="lambdarank", **options).fit(
+        x, grades, group=groups, feature_name=FEATURES
+    )
     scores = ranker.booster_.predict(vx, num_threads=2)
     ndcg = []
     start = 0
@@ -71,9 +80,16 @@ def train_fares(rows):
         estimator = lgb.LGBMRegressor(objective="quantile", alpha=alpha, **options)
         estimator.fit(x, y, feature_name=FEATURES)
         models[str(alpha)] = estimator.booster_.model_to_string()
-        metrics[f"pinball_{alpha}"] = float(mean_pinball_loss(vy, estimator.booster_.predict(vx), alpha=alpha))
-    return {"features": FEATURES, "models": models, "markets": lookup, "reference_year": last,
-            "validation": metrics}
+        metrics[f"pinball_{alpha}"] = float(
+            mean_pinball_loss(vy, estimator.booster_.predict(vx), alpha=alpha)
+        )
+    return {
+        "features": FEATURES,
+        "models": models,
+        "markets": lookup,
+        "reference_year": last,
+        "validation": metrics,
+    }
 
 
 @dataclass(frozen=True)
@@ -89,9 +105,13 @@ def predict_markets(bundle):
         raise ValueError("Unsupported airfare feature schema")
     keys, features = zip(*bundle["markets"].items())
     values = np.asarray(features)
+
     def predict(key):
         return lgb.Booster(model_str=bundle["models"][key]).predict(values, num_threads=2)
+
     quantiles = np.sort(np.column_stack([predict(str(q)) for q in QUANTILES]), axis=1)
     ranks = predict("rank")
-    return {key: FarePrediction(*(round(2 * v) for v in qs), float(rank))
-            for key, qs, rank in zip(keys, quantiles, ranks, strict=True)}
+    return {
+        key: FarePrediction(*(round(2 * v) for v in qs), float(rank))
+        for key, qs, rank in zip(keys, quantiles, ranks, strict=True)
+    }

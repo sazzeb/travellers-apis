@@ -1,4 +1,5 @@
 """Use the existing seven-provider analytical release when published, without requiring it."""
+
 import calendar
 from datetime import date
 from functools import lru_cache
@@ -26,17 +27,33 @@ def signals_for(bases, trip):
 def read_signals(path, version, cells, year, month):
     signals = {}
     with duckdb.connect(str(path), read_only=True) as db:
+
         def collect(source, sql, params):
             for key, value in db.execute(sql, params).fetchall():
                 signals.setdefault(key, {})[source] = value
 
         for source in ("wikidata", "foursquare", "overture", "openstreetmap"):
-            collect(source, f"SELECT y*720+x, n FROM {source} WHERE y*720+x IN (SELECT unnest(?))", [cells])
+            collect(
+                source,
+                f"SELECT y*720+x, n FROM {source} WHERE y*720+x IN (SELECT unnest(?))",
+                [cells],
+            )
         if month:
-            collect("mild_day_fraction", """SELECT y*720+x, mild_fraction FROM open_meteo
-                WHERE month=? AND y*720+x IN (SELECT unnest(?))""", [month, cells])
+            collect(
+                "mild_day_fraction",
+                """SELECT y*720+x, mild_fraction FROM open_meteo
+                WHERE month=? AND y*720+x IN (SELECT unnest(?))""",
+                [month, cells],
+            )
         if year and month:
-            collect("ticketmaster_events", """SELECT y*720+x, sum(n)::BIGINT FROM ticketmaster
+            collect(
+                "ticketmaster_events",
+                """SELECT y*720+x, sum(n)::BIGINT FROM ticketmaster
                 WHERE day BETWEEN ? AND ? AND y*720+x IN (SELECT unnest(?)) GROUP BY 1""",
-                [date(year, month, 1), date(year, month, calendar.monthrange(year, month)[1]), cells])
+                [
+                    date(year, month, 1),
+                    date(year, month, calendar.monthrange(year, month)[1]),
+                    cells,
+                ],
+            )
     return signals

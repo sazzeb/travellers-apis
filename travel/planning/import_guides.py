@@ -4,23 +4,24 @@ Optional --supplier is JSONL in the Place schema, including date/party-specific 
 
 import argparse
 import bz2
-from collections import defaultdict
 import hashlib
-from pathlib import Path
 import re
+import shutil
 import sqlite3
+import xml.etree.ElementTree as ET
+from collections import defaultdict
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import quote
 from urllib.request import urlopen
-import shutil
-import xml.etree.ElementTree as ET
 
 import mwparserfromhell
 
 from travel.core.settings import settings
 from travel.search.geography import gazetteer, normalize
-from .places import Place
+
 from .booking import booking_stays
+from .places import Place
 
 KINDS = {
     "sleep": "stay",
@@ -81,9 +82,9 @@ def listing_fields(text):
             depth += 1 if token[0] == "{{" else -1
             if not depth:
                 pos = token.end()
-                templates = mwparserfromhell.parse(
-                    text[match.start() : pos]
-                ).filter_templates(recursive=False)
+                templates = mwparserfromhell.parse(text[match.start() : pos]).filter_templates(
+                    recursive=False
+                )
                 if templates:
                     template = templates[0]
                     values = {
@@ -119,15 +120,10 @@ def guide_place(city, kind, row, regions, country, article):
     except (KeyError, ValueError):
         return None
     name = row.get("name")
-    if (
-        not name
-        or not (-90 <= lat <= 90 and -180 <= lon <= 180)
-        or (lat, lon) == (0, 0)
-    ):
+    if not name or not (-90 <= lat <= 90 and -180 <= lon <= 180) or (lat, lon) == (0, 0):
         return None
     identifier = (
-        row.get("wikidata")
-        or hashlib.sha256(f"{article}:{name}:{kind}".encode()).hexdigest()[:20]
+        row.get("wikidata") or hashlib.sha256(f"{article}:{name}:{kind}".encode()).hexdigest()[:20]
     )
     info = name + " " + row.get("content", "")
     tags = [k for k, pattern in THEMES.items() if re.search(pattern, info, re.I)]
@@ -206,9 +202,7 @@ def guides(path):
             chain.append(region)
             if country := countries.get(normalize(region)):
                 for kind, row in records:
-                    place = guide_place(
-                        title.split("/")[0], kind, row, chain, country, title
-                    )
+                    place = guide_place(title.split("/")[0], kind, row, chain, country, title)
                     if place:
                         yield place
                 break
@@ -217,10 +211,15 @@ def guides(path):
 
 def merge_supplier_details(listing: Place, supplier: Place) -> Place:
     """An authorized supplier can extend an existing property by its exact inventory ID."""
-    if (listing.kind != "stay" or supplier.kind != "stay" or listing.id != supplier.id
-            or listing.country != supplier.country
-            or normalize(listing.name) != normalize(supplier.name)
-            or abs(listing.lat - supplier.lat) > 0.001 or abs(listing.lon - supplier.lon) > 0.001):
+    if (
+        listing.kind != "stay"
+        or supplier.kind != "stay"
+        or listing.id != supplier.id
+        or listing.country != supplier.country
+        or normalize(listing.name) != normalize(supplier.name)
+        or abs(listing.lat - supplier.lat) > 0.001
+        or abs(listing.lon - supplier.lon) > 0.001
+    ):
         raise ValueError(f"Conflicting supplier identity for {listing.id}")
     values = supplier.model_dump(exclude_unset=True, exclude_none=True)
     for key in ("photos", "reviews", "amenities", "room_types"):
@@ -237,12 +236,17 @@ def build(path, records, *, supplements=()):
         with sqlite3.connect(dest) as conn:
             conn.execute("""CREATE TABLE place(id TEXT PRIMARY KEY, kind TEXT, country TEXT, city TEXT,
                           lat REAL, lon REAL, payload TEXT NOT NULL)""")
+
             def combined():
                 yield from records
                 for supplier in supplements:
-                    previous = conn.execute("SELECT payload FROM place WHERE id=?", (supplier.id,)).fetchone()
+                    previous = conn.execute(
+                        "SELECT payload FROM place WHERE id=?", (supplier.id,)
+                    ).fetchone()
                     if previous and supplier.kind == "stay":
-                        yield merge_supplier_details(Place.model_validate_json(previous[0]), supplier)
+                        yield merge_supplier_details(
+                            Place.model_validate_json(previous[0]), supplier
+                        )
                     else:
                         yield supplier
 
@@ -263,9 +267,7 @@ def build(path, records, *, supplements=()):
             conn.execute("CREATE INDEX by_location ON place(country,lat,lon)")
             counts = dict(conn.execute("SELECT kind,count(*) FROM place GROUP BY kind"))
             if not counts.get("stay"):
-                raise ValueError(
-                    "No geolocated accommodations; existing index unchanged"
-                )
+                raise ValueError("No geolocated accommodations; existing index unchanged")
         conn.close()
         dest.replace(path)
     return counts
@@ -276,9 +278,7 @@ def download(path):
     path.parent.mkdir(parents=True, exist_ok=True)
     with urlopen(base + "sha1sums.txt", timeout=30) as listing:
         sums = listing.read().decode().splitlines()
-    (checksum,) = [
-        line.split()[0] for line in sums if line.endswith("-pages-articles.xml.bz2")
-    ]
+    (checksum,) = [line.split()[0] for line in sums if line.endswith("-pages-articles.xml.bz2")]
     with TemporaryDirectory(dir=path.parent) as directory:
         tmp = Path(directory) / "dump.bz2"
         with (
@@ -288,9 +288,7 @@ def download(path):
             shutil.copyfileobj(remote, out)
         with tmp.open("rb") as downloaded:
             if hashlib.file_digest(downloaded, "sha1").hexdigest() != checksum:
-                raise ValueError(
-                    "Wikimedia checksum mismatch; existing release unchanged"
-                )
+                raise ValueError("Wikimedia checksum mismatch; existing release unchanged")
         tmp.replace(path)
 
 
@@ -308,8 +306,12 @@ def main():
         help="Fetch and verify the latest complete English release",
     )
     parser.add_argument("--supplier", type=Path)
-    parser.add_argument("--booking-details", type=Path, nargs="+", help="Demand 3.2 details response files")
-    parser.add_argument("--booking-catalog", type=Path, help="Local city, facility and property type labels")
+    parser.add_argument(
+        "--booking-details", type=Path, nargs="+", help="Demand 3.2 details response files"
+    )
+    parser.add_argument(
+        "--booking-catalog", type=Path, help="Local city, facility and property type labels"
+    )
     args = parser.parse_args()
     if bool(args.booking_details) != bool(args.booking_catalog):
         parser.error("Provide both --booking-details and --booking-catalog")
@@ -320,6 +322,7 @@ def main():
         yield from guides(args.dump)
         if args.booking_details:
             yield from booking_stays(args.booking_details, args.booking_catalog)
+
     def supplements():
         if args.supplier:
             with args.supplier.open() as stream:

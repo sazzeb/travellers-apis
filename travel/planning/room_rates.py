@@ -68,9 +68,7 @@ def room_offer(offer, *, country=None):
     """Only an explicitly room-scoped price, never a package or a dated quote."""
     if not isinstance(offer, dict):
         return None
-    if re.search(
-        r"SoldOut|OutOfStock|Discontinued", str(offer.get("availability")), re.I
-    ):
+    if re.search(r"SoldOut|OutOfStock|Discontinued", str(offer.get("availability")), re.I):
         return None
     specs = values(offer.get("priceSpecification")) or [offer]
     if len(specs) != 1 or not isinstance(specs[0], dict):
@@ -146,19 +144,12 @@ def card_rate(card, context, country=None):
         return None
     node = amounts[0]
     currency = (
-        node.get("data-currency")
-        or node.get("data-price-currency")
-        or card.get("data-currency")
+        node.get("data-currency") or node.get("data-price-currency") or card.get("data-currency")
     )
     currencies = card.select('[itemprop="priceCurrency"]')
     if not currency and len(currencies) == 1:
         currency = currencies[0].get("content") or text(currencies[0])
-    raw = (
-        node.get("content")
-        or node.get("data-room-price")
-        or node.get("data-price")
-        or text(node)
-    )
+    raw = node.get("content") or node.get("data-room-price") or node.get("data-price") or text(node)
     unit = card.select_one('[itemprop="unitText"],[itemprop="unitCode"]')
     return rate(
         raw,

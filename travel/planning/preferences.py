@@ -1,11 +1,12 @@
 """Translate selected UI labels and free text to evidence checks, never treating unknown as true."""
 
+import re
 from dataclasses import dataclass
 from datetime import date
 from functools import cached_property
-import re
 
 from travel.search.geography import normalize
+
 from .builder import Builder
 
 
@@ -85,8 +86,18 @@ ALIASES = {
     "coffee shop": "coffee",
     "hotels": "hotel",
 }
-EVENT_TYPES = {"music", "festival", "comedy", "sports", "theatre", "conventions",
-               "exhibitions", "conferences", "community events", "family shows"}
+EVENT_TYPES = {
+    "music",
+    "festival",
+    "comedy",
+    "sports",
+    "theatre",
+    "conventions",
+    "exhibitions",
+    "conferences",
+    "community events",
+    "family shows",
+}
 GROUPS = {
     "SHOPPING": "buy",
     "CULTURE_HISTORY": "see",
@@ -96,9 +107,18 @@ GROUPS = {
     "ACTIVITIES_RECREATION": "do",
     "EVENTS_NIGHTLIFE": "event",
 }
-CONTROL_SECTIONS = {"Purchase budget", "Availability rules", "Suggested windows",
-                    "Duration & buffer", "Evidence", "If a field is missing", "Exclude",
-                    "Time preferences", "Pace", "Typical duration"}
+CONTROL_SECTIONS = {
+    "Purchase budget",
+    "Availability rules",
+    "Suggested windows",
+    "Duration & buffer",
+    "Evidence",
+    "If a field is missing",
+    "Exclude",
+    "Time preferences",
+    "Pace",
+    "Typical duration",
+}
 KINDS = {
     "SHOPPING": {"buy"},
     "CULTURE_HISTORY": {"see", "do", "event"},
@@ -160,8 +180,10 @@ class Preferences:
             (group, section, canonical(label))
             for group, sections in self.builder.selections.items()
             if group not in {"BUDGET_CURRENCY", "ACTIVITY_TIMES", "MUST_HAVES_EXCLUSIONS"}
-            for section, labels in sections.items() if section not in CONTROL_SECTIONS
-            for label in labels if canonical(label) not in self.excluded
+            for section, labels in sections.items()
+            if section not in CONTROL_SECTIONS
+            for label in labels
+            if canonical(label) not in self.excluded
         }
 
     @cached_property
@@ -196,15 +218,21 @@ class Preferences:
 
     @cached_property
     def discovery_tags(self):
-        return self.themes | {tag for group, _, tag in self.priorities
-                              if group in GROUPS or group in {"PRACTICAL_NEEDS", "ACCESSIBILITY", "TRIP_STYLE"}}
+        return self.themes | {
+            tag
+            for group, _, tag in self.priorities
+            if group in GROUPS or group in {"PRACTICAL_NEEDS", "ACCESSIBILITY", "TRIP_STYLE"}
+        }
 
     @property
     def wants_events(self):
-        return bool("event" not in self.excluded and (
-            self.themes & (EVENT_TYPES | {"event"})
-            or (self.selected.get("EVENTS_NIGHTLIFE") and "nightlife" not in self.themes)
-        ))
+        return bool(
+            "event" not in self.excluded
+            and (
+                self.themes & (EVENT_TYPES | {"event"})
+                or (self.selected.get("EVENTS_NIGHTLIFE") and "nightlife" not in self.themes)
+            )
+        )
 
     @classmethod
     def from_request(cls, request, trip):
@@ -230,42 +258,54 @@ class Preferences:
                     "boutique hotel",
                 )
             )
-        themes = {"accessible room" if i == "step_free" else canonical(i) for i in trip.interests} | (words - types)
+        themes = {
+            "accessible room" if i == "step_free" else canonical(i) for i in trip.interests
+        } | (words - types)
         for group in GROUPS:
             if group == "EVENTS_NIGHTLIFE":
                 themes.update(canonical(v) for v in b.labels(group, "Event type"))
             else:
-                themes.update(canonical(v) for section, values in b.selections.get(group, {}).items()
-                              if section not in CONTROL_SECTIONS for v in values)
+                themes.update(
+                    canonical(v)
+                    for section, values in b.selections.get(group, {}).items()
+                    if section not in CONTROL_SECTIONS
+                    for v in values
+                )
         if b.shopping_budget_usd is not None or b.labels("SHOPPING", "Purchase budget"):
             themes.add("shopping")
         themes.update(
-            labels.get("TRIP_STYLE", set())
-            & {"shopping", "beach", "hiking", "wellness", "family"}
+            labels.get("TRIP_STYLE", set()) & {"shopping", "beach", "hiking", "wellness", "family"}
         )
         themes.update(canonical(v) for v in b.labels("SEARCH_RULES", "Preferred"))
-        amenities = {
-            canonical(v) for v in b.labels("ACCOMMODATION", "Room & facilities")
-        }
+        amenities = {canonical(v) for v in b.labels("ACCOMMODATION", "Room & facilities")}
         amenities.update(labels.get("TRAVEL_PARTY", set()))
         amenities.update(
             (themes | labels.get("ACCESSIBILITY", set()))
             & {"accessible room", "pool", "pet friendly"}
         )
-        amenities.update(labels.get("PRACTICAL_NEEDS", set()) &
-                         {"pet friendly", "wi fi", "workspace", "luggage storage",
-                          "free cancellation", "pay at property"})
+        amenities.update(
+            labels.get("PRACTICAL_NEEDS", set())
+            & {
+                "pet friendly",
+                "wi fi",
+                "workspace",
+                "luggage storage",
+                "free cancellation",
+                "pay at property",
+            }
+        )
         required = {canonical(v) for v in b.labels("SEARCH_RULES", "Must have")}
         verified_access = "Verified access only" in b.labels("SEARCH_RULES")
-        if verified_access or "Verified details only" in b.labels(
-            "ACCESSIBILITY"
-        ) or "Save as must-have" in b.labels("ACCESSIBILITY"):
+        if (
+            verified_access
+            or "Verified details only" in b.labels("ACCESSIBILITY")
+            or "Save as must-have" in b.labels("ACCESSIBILITY")
+        ):
             required.update(
                 canonical(v) for v in b.labels("ACCESSIBILITY", "Movement & facilities")
             )
             required.update(
-                canonical(v)
-                for v in b.labels("ACCESSIBILITY", "Sensory & communication")
+                canonical(v) for v in b.labels("ACCESSIBILITY", "Sensory & communication")
             )
         required.update(
             canonical(v)
@@ -277,7 +317,9 @@ class Preferences:
         # Accessibility evidence is scoped to the requested access features,
         # not to unrelated missing prices, room details or attraction hours.
         strict = "Hide for strict filters" in b.labels("SEARCH_RULES")
-        excluded = {canonical(v) for v in trip.excluded_interests + b.labels("SEARCH_RULES", "Exclude")}
+        excluded = {
+            canonical(v) for v in trip.excluded_interests + b.labels("SEARCH_RULES", "Exclude")
+        }
         dated = {canonical(v) for v in b.labels("EVENTS_NIGHTLIFE", "Event type")} & EVENT_TYPES
         if re.search(r"\bconcerts?\b", request.query, re.I):
             dated.add("music")

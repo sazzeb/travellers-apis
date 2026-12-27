@@ -1,4 +1,5 @@
 """Turn local itinerary times into independent UTC delivery jobs."""
+
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Annotated
@@ -7,9 +8,12 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
-
-Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=220,
-                                        pattern=r"^[^\x00-\x1f\x7f]+$")]
+Name = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=220, pattern=r"^[^\x00-\x1f\x7f]+$"
+    ),
+]
 Clock = Annotated[str, Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d(?: \(\+1d\))?$")]
 
 
@@ -27,11 +31,15 @@ class Event(BaseModel):
         if not self.start:
             return None
         return datetime.combine(self.day, time.fromisoformat(self.start[:5])) + timedelta(
-            days=int(self.start.endswith("(+1d)")))
+            days=int(self.start.endswith("(+1d)"))
+        )
 
     def directions(self):
-        dest = (f"{self.lat},{self.lon}" if self.lat is not None and self.lon is not None
-                else self.address)
+        dest = (
+            f"{self.lat},{self.lon}"
+            if self.lat is not None and self.lon is not None
+            else self.address
+        )
         return "https://www.google.com/maps/dir/?api=1&destination=" + quote(dest, safe=",")
 
     def line(self):
@@ -103,15 +111,24 @@ def deliveries(plan: Plan, now: datetime):
         start = local.replace(tzinfo=zone).astimezone(timezone.utc)
         for lead in (60, 15):
             subject = f"TravelWise: {event.name} in {lead} minutes"
-            queue(start - timedelta(minutes=lead), subject, [
-                subject, f"{day:%a, %b %d} ({plan.zone})", event.line(),
-                "Directions: " + event.directions(),
-            ])
+            queue(
+                start - timedelta(minutes=lead),
+                subject,
+                [
+                    subject,
+                    f"{day:%a, %b %d} ({plan.zone})",
+                    event.line(),
+                    "Directions: " + event.directions(),
+                ],
+            )
 
     for day, events in days.items():
         due = datetime.combine(day, time(0, 15), zone).astimezone(timezone.utc)
         subject = f"TravelWise: your activities for {day:%a, %b %d}"
         events.sort(key=lambda e: e.start[:5] if e.start else "99:99")
-        queue(due, subject, [subject, f"{plan.title} ({plan.zone})",
-                             *(event.line() for event in events)])
+        queue(
+            due,
+            subject,
+            [subject, f"{plan.title} ({plan.zone})", *(event.line() for event in events)],
+        )
     return sorted(jobs, key=lambda job: job["due"])

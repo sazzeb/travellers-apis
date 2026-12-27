@@ -1,4 +1,5 @@
 """Combine geographic records into distinct trip bases, retaining source evidence."""
+
 import json
 import re
 import xml.etree.ElementTree as ET
@@ -11,33 +12,79 @@ import numpy as np
 from sklearn.neighbors import BallTree
 
 from travel.core.settings import settings
+
 from .fare_models import predict_markets
 from .geography import City, distance, find_city, gazetteer
 
-TAG_WORDS = {"beach": r"\bbeaches?\b|\bsandy beach", "markets": r"\bmarket(?:place| hall| square)?s?\b",
-             "hiking": r"\btrail(?:head)?s?\b|\bhiking\b", "kayaking": r"kayak|canoe",
-             "museums": r"\bmuseums?\b", "music": r"\blive music\b"}
+TAG_WORDS = {
+    "beach": r"\bbeaches?\b|\bsandy beach",
+    "markets": r"\bmarket(?:place| hall| square)?s?\b",
+    "hiking": r"\btrail(?:head)?s?\b|\bhiking\b",
+    "kayaking": r"kayak|canoe",
+    "museums": r"\bmuseums?\b",
+    "music": r"\blive music\b",
+}
 # Editorial trip ideas supplement, rather than impersonate, provider or booking inventory.
 COASTAL_GUIDES = {
     ("Valencia", "ES"): ("Mercado Central", "Malvarrosa Beach", "https://www.visitvalencia.com/en"),
     ("Barcelona", "ES"): ("La Boqueria", "Barceloneta Beach", "https://www.barcelonaturisme.com/"),
     ("Split", "HR"): ("Pazar green market", "Bačvice Beach", "https://visitsplit.com/en"),
-    ("Dubrovnik", "HR"): ("Gundulić Square market", "Banje Beach", "https://tzdubrovnik.hr/lang/en/"),
-    ("Naples", "IT"): ("Pignasecca market", "Bagno Elena", "https://www.italia.it/en/campania/naples"),
+    ("Dubrovnik", "HR"): (
+        "Gundulić Square market",
+        "Banje Beach",
+        "https://tzdubrovnik.hr/lang/en/",
+    ),
+    ("Naples", "IT"): (
+        "Pignasecca market",
+        "Bagno Elena",
+        "https://www.italia.it/en/campania/naples",
+    ),
 }
 
 # Named activity ideas; these do not establish availability, safety or admission prices.
 OUTDOOR_GUIDES = {
-    "Austin, TX": ("kayaking", "Paddle Lady Bird Lake", "https://www.austintexas.org/things-to-do/outdoors/"),
-    "Denver, CO": ("hiking", "Explore the Trading Post Trail at Red Rocks", "https://www.redrocksonline.com/explore-red-rocks/recreation/"),
-    "Minneapolis, MN": ("kayaking", "Paddle the Chain of Lakes", "https://www.minneapolisparks.org/parks-destinations/parks-lakes/chain_of_lakes_regional_park/"),
-    "Nashville, TN": ("hiking", "Walk the trails at Radnor Lake", "https://tnstateparks.com/parks/radnor-lake"),
-    "Portland, OR": ("hiking", "Walk a section of Forest Park's Wildwood Trail", "https://www.portland.gov/parks/forest-park"),
-    "Phoenix, AZ": ("hiking", "Visit South Mountain Park trails", "https://www.phoenix.gov/administration/departments/parks.html"),
+    "Austin, TX": (
+        "kayaking",
+        "Paddle Lady Bird Lake",
+        "https://www.austintexas.org/things-to-do/outdoors/",
+    ),
+    "Denver, CO": (
+        "hiking",
+        "Explore the Trading Post Trail at Red Rocks",
+        "https://www.redrocksonline.com/explore-red-rocks/recreation/",
+    ),
+    "Minneapolis, MN": (
+        "kayaking",
+        "Paddle the Chain of Lakes",
+        "https://www.minneapolisparks.org/parks-destinations/parks-lakes/chain_of_lakes_regional_park/",
+    ),
+    "Nashville, TN": (
+        "hiking",
+        "Walk the trails at Radnor Lake",
+        "https://tnstateparks.com/parks/radnor-lake",
+    ),
+    "Portland, OR": (
+        "hiking",
+        "Walk a section of Forest Park's Wildwood Trail",
+        "https://www.portland.gov/parks/forest-park",
+    ),
+    "Phoenix, AZ": (
+        "hiking",
+        "Visit South Mountain Park trails",
+        "https://www.phoenix.gov/administration/departments/parks.html",
+    ),
     "Atlanta, GA": ("hiking", "Choose a Chattahoochee River trail", "https://www.nps.gov/chat/"),
     "Cleveland, OH": ("hiking", "Explore Cuyahoga Valley trails", "https://www.nps.gov/cuva/"),
-    "Las Vegas, NV": ("hiking", "Visit Red Rock Canyon trails", "https://www.blm.gov/programs/national-conservation-lands/nevada/red-rock-canyon"),
-    "San Antonio, TX": ("kayaking", "Explore the Mission Reach paddling trail", "https://www.sariverauthority.org/"),
+    "Las Vegas, NV": (
+        "hiking",
+        "Visit Red Rock Canyon trails",
+        "https://www.blm.gov/programs/national-conservation-lands/nevada/red-rock-canyon",
+    ),
+    "San Antonio, TX": (
+        "kayaking",
+        "Explore the Mission Reach paddling trail",
+        "https://www.sariverauthority.org/",
+    ),
 }
 
 
@@ -74,10 +121,16 @@ def heritage_records(path):
     for _, row in ET.iterparse(path, events=("end",)):
         if row.tag == "row":
             if row.findtext("latitude") and row.findtext("longitude"):
-                yield {"id_no": row.findtext("id_number"), "name_en": row.findtext("site"),
-                       "short_description_en": row.findtext("short_description"),
-                       "iso_codes": re.findall("[A-Z]{2}", (row.findtext("iso_code") or "").upper()),
-                       "geo_point_2d": {"lat": float(row.findtext("latitude")), "lon": float(row.findtext("longitude"))}}
+                yield {
+                    "id_no": row.findtext("id_number"),
+                    "name_en": row.findtext("site"),
+                    "short_description_en": row.findtext("short_description"),
+                    "iso_codes": re.findall("[A-Z]{2}", (row.findtext("iso_code") or "").upper()),
+                    "geo_point_2d": {
+                        "lat": float(row.findtext("latitude")),
+                        "lon": float(row.findtext("longitude")),
+                    },
+                }
             row.clear()
 
 
@@ -85,8 +138,10 @@ def add_heritage(bases, path):
     by_country = defaultdict(list)
     for city in sorted(set(gazetteer()[0].values()), key=lambda c: (c.country, c.name, c.latitude)):
         by_country[city.country].append(city)
-    indices = {iso: BallTree(np.radians([(c.latitude, c.longitude) for c in cities]), metric="haversine")
-               for iso, cities in by_country.items()}
+    indices = {
+        iso: BallTree(np.radians([(c.latitude, c.longitude) for c in cities]), metric="haversine")
+        for iso, cities in by_country.items()
+    }
     for site in heritage_records(path):
         point = site.get("geo_point_2d")
         if not point:
@@ -134,11 +189,17 @@ def add_parks(bases, layers):
         base = bases[key] = Base(key, a["ParkName"] + " " + a["Type"], town, lat, lon, "park")
         for label in sorted(features[a["ParkName"]]):
             add_features(base, label, label)
-            if re.search("trail|picnic|overlook|launch|center|museum|blind|beach|pond|garden|playground", label, re.I):
+            if re.search(
+                "trail|picnic|overlook|launch|center|museum|blind|beach|pond|garden|playground",
+                label,
+                re.I,
+            ):
                 base.outings.append(label)
         base.sources.append(a["URL"] or "https://tpwd.texas.gov/state-parks/")
         if "hiking" in base.evidence:
-            base.sources.append("https://services2.arcgis.com/AdANuqkEYBjM0KGO/arcgis/rest/services/Texas_State_Park_Trails/FeatureServer")
+            base.sources.append(
+                "https://services2.arcgis.com/AdANuqkEYBjM0KGO/arcgis/rest/services/Texas_State_Park_Trails/FeatureServer"
+            )
 
 
 def version(path):
@@ -161,13 +222,22 @@ def load(raw: Path, raw_version, snapshot: Path, snapshot_version):
         city = find_city(f"{name}, {country}")
         if city and city.country == country:
             base = city_base(bases, city)
-            base.evidence.update(markets=market, beach=beach, walkable=f"Plan a walking stop around {market}; verify distances")
+            base.evidence.update(
+                markets=market,
+                beach=beach,
+                walkable=f"Plan a walking stop around {market}; verify distances",
+            )
             base.outings.extend([market, beach])
             base.sources.append(link)
             # The UNESCO coordinate may fall in a suburb rather than the traveler's city.
             for nearby in bases.values():
-                if (nearby is not base and "unesco" in nearby.evidence and nearby.city.country == country and
-                        distance(city.latitude, city.longitude, nearby.latitude, nearby.longitude) < 20):
+                if (
+                    nearby is not base
+                    and "unesco" in nearby.evidence
+                    and nearby.city.country == country
+                    and distance(city.latitude, city.longitude, nearby.latitude, nearby.longitude)
+                    < 20
+                ):
                     base.evidence.setdefault("unesco", nearby.evidence["unesco"])
                     base.sources.extend(url for url in nearby.sources if "whc.unesco.org" in url)
                     break

@@ -43,23 +43,19 @@ def eligible_places(places, trip, prefs, *, contacts=None):
         or motion_rules & {"children", "infants"}
         or (prefs.builder.party or "").lower() == "family"
     )
-    dietary = {
-        canonical(v) for v in prefs.builder.labels("FOOD_DRINK", "Dietary needs")
-    }
+    dietary = {canonical(v) for v in prefs.builder.labels("FOOD_DRINK", "Dietary needs")}
     access = {
-        canonical(v)
-        for v in prefs.builder.labels("ACCESSIBILITY", "Movement & facilities")
+        canonical(v) for v in prefs.builder.labels("ACCESSIBILITY", "Movement & facilities")
     } - {"accessible room"}
     access.update(
-        canonical(v)
-        for v in prefs.builder.labels("ACCESSIBILITY", "Sensory & communication")
+        canonical(v) for v in prefs.builder.labels("ACCESSIBILITY", "Sensory & communication")
     )
     place_scores = {}
     place_reviews = {}
     place_themes = {}
     allowed = []
-    for p in places:
-        tags = themes(p)
+    for place in places:
+        tags = themes(place)
         if "step free entrance" in prefs.required and "step free entrance" not in tags:
             continue
         if (
@@ -68,17 +64,17 @@ def eligible_places(places, trip, prefs, *, contacts=None):
         ) and access - tags:
             continue
         if (
-            p.kind == "see"
+            place.kind == "see"
             and "free entry" in prefs.selected.get("CULTURE_HISTORY", set())
             and "free entry" not in tags
         ):
             continue
-        text = normalize(" ".join([p.name, p.description or "", *p.tags]))
+        text = normalize(" ".join([place.name, place.description or "", *place.tags]))
         if prefs.excluded & tags or (
             family
             and (
                 re.search(r"strip club|adults.only|nightclub|gentlemen.s club", text)
-                or (p.details.get("ageRestrictions") or {}).get("legalAgeEnforced")
+                or (place.details.get("ageRestrictions") or {}).get("legalAgeEnforced")
             )
         ):
             continue
@@ -88,13 +84,13 @@ def eligible_places(places, trip, prefs, *, contacts=None):
             or "strenuous activities" in prefs.excluded
         ) and re.search("strenuous|challenging hike|rock climbing", text):
             continue
-        if p.kind == "event":
+        if place.kind == "event":
             event_themes = prefs.themes & EVENT_TYPES
             if event_themes and not tags.intersection(event_themes):
                 continue
-            if not p.event_start:
+            if not place.event_start:
                 continue
-            hour = p.event_start.hour
+            hour = place.event_start.hour
             windows = prefs.selected.get("EVENTS_NIGHTLIFE", set())
             if windows & {"matinee", "evening", "late night"} and not (
                 ("matinee" in windows and 12 <= hour < 17)
@@ -102,20 +98,20 @@ def eligible_places(places, trip, prefs, *, contacts=None):
                 or ("late night" in windows and (hour >= 22 or hour < 4))
             ):
                 continue
-            if "free admission" in windows and visit_price(p, 1) != 0:
+            if "free admission" in windows and visit_price(place, 1) != 0:
                 continue
             if "ticketed" in windows and "ticketed" not in tags:
                 continue
-        if p.kind in DINING and dietary - tags and menu_matches(p.menu_items, dietary):
+        if place.kind in DINING and dietary - tags and menu_matches(place.menu_items, dietary):
             tags.update(dietary)
-        relevant = access | (dietary if p.kind in DINING else set())
+        relevant = access | (dietary if place.kind in DINING else set())
         unverified = relevant - tags
         if prefs.strict and unverified:
             continue
-        if dietary and p.kind in DINING and not dietary.issubset(tags):
+        if dietary and place.kind in DINING and not dietary.issubset(tags):
             # A menu description is not sufficient evidence of dietary suitability.
             if contacts is not None:
-                for link in (p.menu, p.website):
+                for link in (place.menu, place.website):
                     if not link:
                         continue
                     try:
@@ -127,27 +123,25 @@ def eligible_places(places, trip, prefs, *, contacts=None):
                         ):
                             # Guide text can prioritize an enquiry, never qualify a meal.
                             hints = sum(1 for term in dietary - tags if term in text)
-                            contacts.append(
-                                (p, link, (len(dietary & tags), hints), tags)
-                            )
+                            contacts.append((place, link, (len(dietary & tags), hints), tags))
                             break
                     except ValueError:
                         continue
             continue
-        place_reviews[p.id] = sorted(unverified)
-        group_match = any(GROUPS.get(g) == p.kind for g in prefs.selected)
-        place_scores[p.id] = (
-            3 * len(prefs.interests_at(p, tags))
-            + 2 * len(prefs.matches(p, tags))
+        place_reviews[place.id] = sorted(unverified)
+        group_match = any(GROUPS.get(g) == place.kind for g in prefs.selected)
+        place_scores[place.id] = (
+            3 * len(prefs.interests_at(place, tags))
+            + 2 * len(prefs.matches(place, tags))
             + sum(t in text for t in prefs.themes)
             + int(group_match)
         )
-        place_themes[p.id] = tags
-        allowed.append(p)
+        place_themes[place.id] = tags
+        allowed.append(place)
     allowed.sort(
-        key=lambda p: (
-            place_scores[p.id],
-            p.rating_out_of_five if p.rating_out_of_five is not None else 2.5,
+        key=lambda place: (
+            place_scores[place.id],
+            place.rating_out_of_five if place.rating_out_of_five is not None else 2.5,
         ),
         reverse=True,
     )

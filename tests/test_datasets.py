@@ -26,8 +26,18 @@ def test_publish_rank_and_reject_corruption(tmp_path, monkeypatch):
         asset = {"path": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
         inventory = tmp_path / f"{source}.json"
         inventory.write_text(json.dumps({path.name: path.stat().st_size}))
-        releases.append(dict(source=source, version="test", scope="fixture", coverage="full",
-                             inventory_url="test-inventory", inventory=inventory.name, raw=[asset], parquet=[asset]))
+        releases.append(
+            dict(
+                source=source,
+                version="test",
+                scope="fixture",
+                coverage="full",
+                inventory_url="test-inventory",
+                inventory=inventory.name,
+                raw=[asset],
+                parquet=[asset],
+            )
+        )
     manifest = tmp_path / "manifest.json"
     manifest.write_text(json.dumps({"releases": releases}))
     output = tmp_path / "data/recommendations.duckdb"

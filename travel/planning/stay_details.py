@@ -1,8 +1,8 @@
 """Shortlist enrichment. Only join media on an explicit guide Wikidata ID."""
 
+import re
 from concurrent.futures import ThreadPoolExecutor, wait
 from functools import lru_cache
-import re
 from time import monotonic, time
 from urllib.parse import quote, unquote, urlsplit
 
@@ -37,9 +37,7 @@ def _gallery(category, deadline):
     # A category may include pictures of the surrounding city, people, logos
     # or events. Require property-name words in the file name as well.
     words = re.findall(r"[^\W_]{3,}", category.removeprefix("Category:").casefold())
-    words = [
-        w for w in words if w not in {"hotel", "hotels", "the", "resort", "and", "spa"}
-    ]
+    words = [w for w in words if w not in {"hotel", "hotels", "the", "resort", "and", "spa"}]
     if not words:
         return []
     matches = []
@@ -74,9 +72,7 @@ def guide_room_notes(stay: Place) -> Place:
     ]
     if not notes:
         return stay
-    return stay.model_copy(
-        update={"details": {**stay.details, "guide_room_notes": notes[:3]}}
-    )
+    return stay.model_copy(update={"details": {**stay.details, "guide_room_notes": notes[:3]}})
 
 
 @lru_cache(maxsize=128)
@@ -106,18 +102,11 @@ def _images(ids: tuple[str, ...], hour: int, gallery=True):
                 continue
             snak = claim.get("mainsnak", {})
             name = snak.get("datavalue", {}).get("value")
-            if (
-                snak.get("datatype") == "commonsMedia"
-                and isinstance(name, str)
-                and name
-            ):
+            if snak.get("datatype") == "commonsMedia" and isinstance(name, str) and name:
                 names.append(name.replace("_", " "))
         images[qid] = names[:5]
         category = (
-            entities.get(qid, {})
-            .get("sitelinks", {})
-            .get("commonswiki", {})
-            .get("title", "")
+            entities.get(qid, {}).get("sitelinks", {}).get("commonswiki", {}).get("title", "")
         )
         if gallery and len(names) < 5 and category.startswith("Category:"):
             pending[qid] = _media.submit(_gallery, category, deadline)
@@ -180,9 +169,7 @@ def activity_photos(places: list[Place]) -> list[Place]:
     thumbnails = {}
     for start in range(0, len(names), 50):
         try:
-            thumbnails.update(
-                _thumbnails(tuple(names[start : start + 50]), int(time() // 3600))
-            )
+            thumbnails.update(_thumbnails(tuple(names[start : start + 50]), int(time() // 3600)))
         except (httpx.HTTPError, ValueError, KeyError, AttributeError, TypeError):
             break
     result = []
@@ -199,8 +186,7 @@ def enrich_photos(stays: list[Place], *, activities=False) -> list[Place]:
             {
                 s.id[3:]
                 for s in stays
-                if re.fullmatch(r"wv:Q[1-9]\d*", s.id)
-                and len(s.photos) < (1 if activities else 5)
+                if re.fullmatch(r"wv:Q[1-9]\d*", s.id) and len(s.photos) < (1 if activities else 5)
             }
         )
     )
@@ -218,11 +204,7 @@ def enrich_photos(stays: list[Place], *, activities=False) -> list[Place]:
         return stays
     results = []
     for stay in stays:
-        names = (
-            images.get(stay.id.removeprefix("wv:"), [])
-            if stay.id.startswith("wv:")
-            else []
-        )
+        names = images.get(stay.id.removeprefix("wv:"), []) if stay.id.startswith("wv:") else []
         known = {unquote(url.split("/")[-1]).replace("_", " ") for url in stay.photos}
         additions = list(dict.fromkeys(name for name in names if name not in known))[
             : max(0, 7 - len(stay.photos))
@@ -235,17 +217,11 @@ def enrich_photos(stays: list[Place], *, activities=False) -> list[Place]:
             stay.model_copy(
                 update={
                     "photos": stay.photos
-                    + [
-                        "https://commons.wikimedia.org/wiki/Special:FilePath/" + f
-                        for f in files
-                    ],
+                    + ["https://commons.wikimedia.org/wiki/Special:FilePath/" + f for f in files],
                     "details": {
                         **stay.details,
                         "photo_credits": stay.details.get("photo_credits", [])
-                        + [
-                            "https://commons.wikimedia.org/wiki/File:" + f
-                            for f in files
-                        ],
+                        + ["https://commons.wikimedia.org/wiki/File:" + f for f in files],
                     },
                 }
             )

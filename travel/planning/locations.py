@@ -4,17 +4,18 @@ admin1.tsv: first two columns of https://download.geonames.org/export/dump/admin
 GeoNames, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
 """
 
+import re
 from collections import defaultdict
 from functools import lru_cache
 from hashlib import md5
 from pathlib import Path
-import re
 
-from fastapi import HTTPException
 import geonamescache
+from fastapi import HTTPException
 
 from travel.core.settings import settings
 from travel.search.geography import gazetteer, normalize
+
 from .inventory import inventory, stays
 
 
@@ -26,7 +27,8 @@ def region_key(name):
     # Travel guides disambiguate e.g. "New York (state)" and "Tokyo (prefecture)".
     return re.sub(
         r"^state of | (?:\((?:state|province|region|prefecture)\)|state|province|region|prefecture)$",
-        "", normalize(name).strip(),
+        "",
+        normalize(name).strip(),
     )
 
 
@@ -103,7 +105,8 @@ def symbol_index(revision):
             # Commons uses this filename digest for its public thumbnail paths.
             digest = md5(name.encode(), usedforsecurity=False).hexdigest()
             symbols[country, area, city] = {
-                "path": f"{digest[0]}/{digest[:2]}/{name}", "kind": kind,
+                "path": f"{digest[0]}/{digest[:2]}/{name}",
+                "kind": kind,
             }
     return symbols
 
@@ -136,11 +139,13 @@ def _locations(country, path, revision, symbol_revision):
     return {
         "country": country,
         "regions": [
-            location(region, cities=[
-                location(region, name, listed=listed) for name, listed in sorted(
-                    entries.values(), key=lambda row: normalize(row[0])
-                )
-            ])
+            location(
+                region,
+                cities=[
+                    location(region, name, listed=listed)
+                    for name, listed in sorted(entries.values(), key=lambda row: normalize(row[0]))
+                ],
+            )
             for region, entries in groups.items()
         ],
     }
@@ -152,6 +157,8 @@ def destination_locations(country: str):
         raise HTTPException(422, "Unknown country code")
     path = settings.search_data_dir / "places.sqlite"
     return _locations(
-        country, path, path.stat().st_mtime_ns if path.is_file() else None,
+        country,
+        path,
+        path.stat().st_mtime_ns if path.is_file() else None,
         SYMBOLS.stat().st_mtime_ns if SYMBOLS.is_file() else None,
     )

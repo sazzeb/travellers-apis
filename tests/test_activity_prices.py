@@ -1,8 +1,8 @@
 from datetime import datetime
 
 import pytest
-
 from planning_fixtures import START, place
+
 from travel.planning import activity_prices as prices
 from travel.planning import stay_details
 from travel.planning.scheduler import opening_intervals
@@ -15,9 +15,7 @@ def test_thumbnail_lookup_keeps_original_and_ignores_unrelated_files(monkeypatch
     thumb = "https://thumb.wikimedia.org/wikipedia/commons/thumb/park.jpg"
     park = place("Park", "see", photos=[original])
     bistro = place("Bistro", "eat", photos=[URL + "a.jpg"])
-    monkeypatch.setattr(
-        stay_details, "_thumbnails", lambda names, hour: {"My Park.jpg": thumb}
-    )
+    monkeypatch.setattr(stay_details, "_thumbnails", lambda names, hour: {"My Park.jpg": thumb})
     enriched, unchanged = stay_details.activity_photos([park, bistro])
     assert enriched.photos == [thumb, original]
     assert unchanged is bistro
@@ -44,9 +42,7 @@ def test_geo_result_requires_matching_name_not_just_nearby():
 
 
 def test_evening_suggestion_respects_split_hours():
-    bistro = place(
-        "Bistro", "eat", hours="Mon–Fri 12:00–14:30, 19:00–21:00, Sat closed"
-    )
+    bistro = place("Bistro", "eat", hours="Mon–Fri 12:00–14:30, 19:00–21:00, Sat closed")
     assert opening_intervals(bistro, START) == [(720, 870), (1140, 1260)]
     assert opening_intervals(bistro, START.replace(day=5)) == []
 
@@ -90,9 +86,7 @@ def test_menu_card_preserves_item_and_original_amount():
         p,
     )
     assert tag is None and links == [URL + "speisekarte"]
-    tag, _ = prices.extract(
-        "<div><h3>Soup</h3><div><span>7,50 €</span></div></div>", links[0], p
-    )
+    tag, _ = prices.extract("<div><h3>Soup</h3><div><span>7,50 €</span></div></div>", links[0], p)
     assert tag == dict(label="Soup 7,50 €", basis="Menu example", source=links[0])
 
 
@@ -106,9 +100,7 @@ def test_three_outings_and_three_meals_are_six_timed_visits(post_search):
         place("Dinner", "eat", opening_windows={3: [(1170, 1230)]}),
         place("Comedy", "event", event_start=datetime(2027, 6, 2, 21, 30)),
     ]
-    (trip,) = post_search(
-        rows, {"countries": ["FR"], "days": 3, "start_date": START.isoformat()}
-    )
+    (trip,) = post_search(rows, {"countries": ["FR"], "days": 3, "start_date": START.isoformat()})
     day = trip["itinerary"][1]
     assert [s["start"] for s in day["stops"]] == [
         "09:00",
@@ -130,12 +122,8 @@ def test_early_arrival_excludes_shops_and_dining_then_counts_shops(
 ):
     rows = [place("Hotel", checkin=checkin)]
     rows.extend(place(f"Shop {i}", "buy", hours="24/7") for i in range(10))
-    rows.extend(
-        place(f"Museum {i}", "see", tags=["museums"], hours="24/7") for i in range(3)
-    )
-    rows.extend(
-        place(f"Cafe {i}", "drink", tags=["coffee"], hours="24/7") for i in range(8)
-    )
+    rows.extend(place(f"Museum {i}", "see", tags=["museums"], hours="24/7") for i in range(3))
+    rows.extend(place(f"Cafe {i}", "drink", tags=["coffee"], hours="24/7") for i in range(8))
     (trip,) = post_search(
         rows,
         {
@@ -150,9 +138,10 @@ def test_early_arrival_excludes_shops_and_dining_then_counts_shops(
     )
     first, *later = trip["itinerary"]
     assert first["activity_count"] == 2
-    assert [
-        s["place"]["kind"] for s in first["stops"] if s["place"]["kind"] != "drink"
-    ] == ["see", "see"]
+    assert [s["place"]["kind"] for s in first["stops"] if s["place"]["kind"] != "drink"] == [
+        "see",
+        "see",
+    ]
     assert first["stops"][0]["depart"] > first["arrival"]
     for day in later:
         assert 2 <= day["activity_count"] <= 4
@@ -169,8 +158,7 @@ def test_lunch_fits_after_two_short_morning_activities(post_search):
         place("Cafe", "eat", hours="Daily 09:00–13:00"),
     ]
     rows.extend(
-        place(f"Museum {i}", "see", tags=["museums"], hours="Daily 09:00–16:00")
-        for i in range(2)
+        place(f"Museum {i}", "see", tags=["museums"], hours="Daily 09:00–16:00") for i in range(2)
     )
     (trip,) = post_search(
         rows,
@@ -200,10 +188,7 @@ def test_early_arrival_after_latest_start_keeps_real_ideas_separate(post_search)
         place("Cafe", "eat"),
         place("Closed", "see", opening_windows={}),
     ]
-    rows.extend(
-        place(f"Gallery {i}", "see", hours="24/7", published_price="€10")
-        for i in range(8)
-    )
+    rows.extend(place(f"Gallery {i}", "see", hours="24/7", published_price="€10") for i in range(8))
     (trip,) = post_search(
         rows,
         {
@@ -225,11 +210,7 @@ def test_early_arrival_after_latest_start_keeps_real_ideas_separate(post_search)
     for idea in first["activity_ideas"]:
         assert idea["place"]["name"].startswith("Gallery")
         assert idea["price_tag"]["label"] == "€10"
-    names = [
-        s["place"]["id"]
-        for d in trip["itinerary"]
-        for s in d["activity_ideas"] + d["stops"]
-    ]
+    names = [s["place"]["id"] for d in trip["itinerary"] for s in d["activity_ideas"] + d["stops"]]
     assert len(set(names)) == len(names)
 
 
@@ -261,16 +242,12 @@ def test_museum_admission_not_shop_or_parking():
     assert prices.extract("<p>Free entry</p>", URL, p)[0]["label"] == "Free entry"
     assert prices.extract("<p>Free WiFi</p>", URL, p)[0] is None
     prices_html = "<div>Children<p>free admission</p></div><div>Regular / reduced<div><p>€18 / €9</p></div></div>"
-    assert (
-        prices.extract(prices_html, URL, p)[0]["label"] == "Regular / reduced: €18 / €9"
-    )
+    assert prices.extract(prices_html, URL, p)[0]["label"] == "Regular / reduced: €18 / €9"
     assert prices.extract("<div>Children<p>free admission</p></div>", URL, p)[0] is None
     admissions = "<h3>Free entry</h3><ul><li>Members</li></ul><p>Kids tour €8</p><h3>Standard rate</h3><p>11 euros</p>"
     assert prices.extract(admissions, URL, p)[0]["label"] == "Standard rate 11 euros"
     assert (
-        prices.extract(
-            "<p>Menu: gluten-free supplement +€3.50</p>", URL, place("Bar", "drink")
-        )[0]
+        prices.extract("<p>Menu: gluten-free supplement +€3.50</p>", URL, place("Bar", "drink"))[0]
         is None
     )
 
@@ -309,9 +286,7 @@ def test_details_lookup_runs_once_and_shops_only_get_photos(monkeypatch):
     prices.enrich_prices(plans, False)
     assert not calls and stops[0]["price_tag"]["label"] == "Check price"
     prices.enrich_prices(plans, True)
-    assert (
-        sorted(calls) == ["Concert", "Kitchen", "Mall"] and "price_tag" not in stops[1]
-    )
+    assert sorted(calls) == ["Concert", "Kitchen", "Mall"] and "price_tag" not in stops[1]
     assert stops[1]["place"].photos == [URL + "shop.jpg"]
     assert stops[0]["price_tag"] == stops[2]["price_tag"]
     assert "estimated_party_price_usd" not in stops[0]
@@ -320,9 +295,7 @@ def test_details_lookup_runs_once_and_shops_only_get_photos(monkeypatch):
 
 
 def test_event_only_uses_matching_poster_and_ticket(monkeypatch):
-    venue = place(
-        "Quartet", "event", event_start=datetime(2027, 6, 1, 19), booking_url=URL
-    )
+    venue = place("Quartet", "event", event_start=datetime(2027, 6, 1, 19), booking_url=URL)
     html = """<meta property="og:image" content="/calendar.jpg">
     <script type="application/ld+json">[
     {"@type":"Event","name":"Quartet","startDate":"2027-06-02","image":"other.jpg"},
@@ -428,9 +401,5 @@ def test_arrival_and_full_days_with_short_visits(post_search, checkin):
     assert not arrival["stops"] and arrival["arrival_suggestion"]["start"] > checkin
     assert len(first["stops"]) == len(second["stops"]) == 3
     assert first["activity_count"] == second["activity_count"] == 2
-    assert all(
-        "09:00" <= s["start"] <= "12:00" for d in idea["itinerary"] for s in d["stops"]
-    )
-    assert idea["fit"]["scheduled_stops"] == sum(
-        len(d["stops"]) for d in idea["itinerary"]
-    )
+    assert all("09:00" <= s["start"] <= "12:00" for d in idea["itinerary"] for s in d["stops"])
+    assert idea["fit"]["scheduled_stops"] == sum(len(d["stops"]) for d in idea["itinerary"])

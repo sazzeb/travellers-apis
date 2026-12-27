@@ -1,4 +1,5 @@
 """Streaming readers for Travel Wise provider releases."""
+
 import bz2
 import gzip
 import json
@@ -19,8 +20,12 @@ def read_unesco(path: Path):
         return
     for _, row in ET.iterparse(path, events=("end",)):
         if row.tag == "row":
-            yield (row.findtext("id_number"), row.findtext("site"),
-                   row.findtext("latitude"), row.findtext("longitude"))
+            yield (
+                row.findtext("id_number"),
+                row.findtext("site"),
+                row.findtext("latitude"),
+                row.findtext("longitude"),
+            )
             row.clear()
 
 
@@ -44,6 +49,7 @@ def read_wikidata(path: Path):
 
 def read_openstreetmap(path: Path):
     import osmium
+
     for node in osmium.FileProcessor(str(path), osmium.osm.NODE):
         if "amenity" in node.tags and node.location.valid():
             yield "node", str(node.id), node.location.lat, node.location.lon
@@ -62,6 +68,7 @@ def read_ticketmaster(path: Path):
 def read_open_meteo(path: Path):
     # Daily temperature NetCDF, produced by decoding the provider archive.
     import xarray as xr
+
     with xr.open_dataset(path) as ds:
         field = ds["temperature_2m_mean"].transpose("time", "latitude", "longitude")
         if field.attrs.get("units") not in ("degC", "°C", "degree_Celsius", "degrees_Celsius"):

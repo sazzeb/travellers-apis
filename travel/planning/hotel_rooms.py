@@ -129,9 +129,7 @@ def merge_pages(pages):
         ("Sauna", "sauna"),
     ]:
         if any(re.search(pattern, item, re.I) for item in amenities):
-            image = next(
-                (url for url in photos.values() if re.search(pattern, url, re.I)), None
-            )
+            image = next((url for url in photos.values() if re.search(pattern, url, re.I)), None)
             if image:
                 services.setdefault(
                     key(name),
@@ -164,9 +162,7 @@ def merge_pages(pages):
         "amenities": list(amenities.values())[:32],
         "rating": rating,
         "booking": booking,
-        "offers": list(
-            {o["link"]: o for p in pages for o in p.get("offers", [])}.values()
-        )[:8],
+        "offers": list({o["link"]: o for p in pages for o in p.get("offers", [])}.values())[:8],
         "sources": [p["source"] for p in pages],
     }
 
@@ -183,9 +179,7 @@ def merge(stay, data):
                 status = "unverified_property"
             elif "timeout" in reason.lower() or "deadline" in reason.lower():
                 status = "timed_out"
-            return stay.model_copy(
-                update={"details": {**stay.details, "website_status": status}}
-            )
+            return stay.model_copy(update={"details": {**stay.details, "website_status": status}})
         return stay
     rating = data.get("rating")
     score = stay.rating_out_of_five
@@ -217,16 +211,10 @@ def merge(stay, data):
                 "details": details,
                 "photos": unique(
                     stay.photos
-                    + [
-                        photo
-                        for photo in data["photos"]
-                        if not DECOR.search(urlsplit(photo).path)
-                    ]
+                    + [photo for photo in data["photos"] if not DECOR.search(urlsplit(photo).path)]
                 ),
                 "amenities": unique(stay.amenities + data["amenities"]),
-                "room_types": unique(
-                    stay.room_types + [r["name"] for r in data["rooms"]]
-                ),
+                "room_types": unique(stay.room_types + [r["name"] for r in data["rooms"]]),
                 "booking_url": stay.booking_url or data["booking"],
                 "rating_out_of_five": score,
             }
@@ -243,16 +231,12 @@ def room_options(stay):
     supplied = stay.details.get("rooms", [])
     if not isinstance(supplied, list):
         supplied = []
-    rows = [
-        r for r in supplied if isinstance(r, dict) and isinstance(r.get("name"), str)
-    ]
+    rows = [r for r in supplied if isinstance(r, dict) and isinstance(r.get("name"), str)]
     rates = stay.details.get("room_rates", {})
     images = stay.details.get("room_images", {})
     rates = rates if isinstance(rates, dict) else {}
     images = images if isinstance(images, dict) else {}
-    names = unique(
-        stay.room_types + [r["name"] for r in rooms] + list(rates) + list(images)
-    )
+    names = unique(stay.room_types + [r["name"] for r in rooms] + list(rates) + list(images))
     # Guide prices often describe the property or a range. Require an
     # explicit category label; a hotel's "from" price applies to no variant.
     guide = {}
@@ -269,9 +253,7 @@ def room_options(stay):
         None,
     )
     rows.extend(
-        {"name": name}
-        for name in names
-        if name in rates or name in images or key(name) in guide
+        {"name": name} for name in names if name in rates or name in images or key(name) in guide
     )
     for row in rows:
         name = row["name"].strip()
@@ -280,20 +262,13 @@ def room_options(stay):
         reference = row.get("source")
         if not isinstance(reference, str) or not absolute(reference, reference):
             reference = source
-        raw = (
-            row.get("rate")
-            or rates.get(name)
-            or row.get("price")
-            or guide.get(key(name))
-        )
+        raw = row.get("rate") or rates.get(name) or row.get("price") or guide.get(key(name))
         terms = raw if isinstance(raw, dict) else row
         value = raw.get("amount") if isinstance(raw, dict) else raw
         unit = ("from " if terms.get("from_price") else "") + (
             "per night" if terms.get("per_night") else str(terms.get("unit") or "")
         )
-        parsed = rate(
-            value, unit + " " + str(value), terms.get("currency"), country=stay.country
-        )
+        parsed = rate(value, unit + " " + str(value), terms.get("currency"), country=stay.country)
 
         def resource(value):
             base = reference or value
@@ -344,6 +319,4 @@ def with_room_options(stay):
     options = room_options(stay)
     if not options or options == stay.details.get("official_site", {}).get("rooms"):
         return stay
-    return stay.model_copy(
-        update={"details": {**stay.details, "room_options": options}}
-    )
+    return stay.model_copy(update={"details": {**stay.details, "room_options": options}})

@@ -1,9 +1,9 @@
 """Wire format for Browse continents + the Android SearchDraft filter sections."""
 
-from datetime import date
-from functools import cached_property, lru_cache
 import json
 import re
+from datetime import date
+from functools import cached_property, lru_cache
 from pathlib import Path
 from typing import Annotated
 
@@ -26,18 +26,31 @@ def recover_form_choices(request):
     remaining = []
     for field in request.query.split(";"):
         title, separator, values = field.partition(":")
-        if normalize(title.strip()) == "preferred" and normalize(values.strip()) == "markets, culture and morning activities":
-            selections.setdefault("MUST_HAVES_EXCLUSIONS", {})["Preferred"] = ["Markets, culture and morning activities"]
+        if (
+            normalize(title.strip()) == "preferred"
+            and normalize(values.strip()) == "markets, culture and morning activities"
+        ):
+            selections.setdefault("MUST_HAVES_EXCLUSIONS", {})["Preferred"] = [
+                "Markets, culture and morning activities"
+            ]
             continue
-        sections = [(g, s, options) for g, groups in filter_options().items()
-                    for s, options in groups.items() if normalize(s) == normalize(title.strip())]
+        sections = [
+            (g, s, options)
+            for g, groups in filter_options().items()
+            for s, options in groups.items()
+            if normalize(s) == normalize(title.strip())
+        ]
         if not separator or not sections:
             remaining.append(field.strip())
             continue
         unmatched = []
         for raw in values.split(","):
-            choices = [(g, s, label) for g, s, options in sections for label in options
-                       if normalize(label) == normalize(raw.strip())]
+            choices = [
+                (g, s, label)
+                for g, s, options in sections
+                for label in options
+                if normalize(label) == normalize(raw.strip())
+            ]
             if len(choices) > 1 and title.strip() in {"Must have", "Exclude"}:
                 choices = [c for c in choices if c[0] == "MUST_HAVES_EXCLUSIONS"]
             if len(choices) != 1:
@@ -49,8 +62,9 @@ def recover_form_choices(request):
                 labels.append(label)
         if unmatched:
             remaining.append(title.strip() + ": " + ", ".join(unmatched))
-    return request.model_copy(update={"builder": Builder.model_validate(data),
-                                      "query": "; ".join(remaining)})
+    return request.model_copy(
+        update={"builder": Builder.model_validate(data), "query": "; ".join(remaining)}
+    )
 
 
 class DestinationChoice(BaseModel):
@@ -74,10 +88,15 @@ class Builder(BaseModel):
     city: str | None = Field(default=None, max_length=120)
     destination_choices: list[DestinationChoice] = Field(default_factory=list)
     cities: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(
-        default_factory=list, description="Any of these cities within the selected country and region"
+        default_factory=list,
+        description="Any of these cities within the selected country and region",
     )
-    departure_from: str | None = Field(default=None, min_length=1, max_length=100,
-                                       description="Departure city or scheduled-airport IATA code, e.g. DFW. Required unless supplied by query or constraints.origins.")
+    departure_from: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=100,
+        description="Departure city or scheduled-airport IATA code, e.g. DFW. Required unless supplied by query or constraints.origins.",
+    )
     start_date: date | None = None
     end_date: date | None = Field(
         default=None, description="Local checkout date, included in the daily plan"
@@ -88,11 +107,16 @@ class Builder(BaseModel):
     children: int = Field(default=0, ge=0, le=99)
     rooms: int | None = Field(default=None, ge=1, le=100)
     total_budget_usd: float | None = Field(default=None, gt=0, le=1e8)
-    shopping_budget_usd: float | None = Field(default=None, ge=0, le=1e8,
-        description="Whole-party merchandise allowance for the entire trip, excluding visit fees.")
+    shopping_budget_usd: float | None = Field(
+        default=None,
+        ge=0,
+        le=1e8,
+        description="Whole-party merchandise allowance for the entire trip, excluding visit fees.",
+    )
     minimum_rating: float | None = Field(default=None, ge=0, le=5)
     require_complete_stay: bool = Field(
-        default=False, description="Only return stays with a guest rating, booking link and at least two distinct photos."
+        default=False,
+        description="Only return stays with a guest rating, booking link and at least two distinct photos.",
     )
     minimum_spacing_miles: float = Field(default=3, gt=0, le=200)
     max_leg_miles: float | None = Field(default=None, gt=0, le=100)
@@ -103,10 +127,12 @@ class Builder(BaseModel):
     selections: dict[str, dict[str, list[str]]] = Field(default_factory=dict)
     exact_matches_only: bool = False
     include_alternatives: bool = Field(
-        default=False, description="Return reviewable plans separately when no exact plan qualifies."
+        default=False,
+        description="Return reviewable plans separately when no exact plan qualifies.",
     )
     additional_preferences: dict[str, list[str]] = Field(
-        default_factory=dict, max_length=100,
+        default_factory=dict,
+        max_length=100,
         description="Unmapped form selections that cannot be confirmed by the planner.",
     )
 
@@ -119,8 +145,10 @@ class Builder(BaseModel):
         if self.destination_choices:
             if self.city or self.cities or self.regions:
                 raise ValueError("Choose either specific destinations or general area filters")
-            if any(p.code not in self.countries or not (p.region or p.city)
-                   for p in self.destination_choices):
+            if any(
+                p.code not in self.countries or not (p.region or p.city)
+                for p in self.destination_choices
+            ):
                 raise ValueError("Check each destination and its country")
         if self.city and self.cities:
             raise ValueError("Use either city or cities, not both")
@@ -128,7 +156,9 @@ class Builder(BaseModel):
             if len(set(self.labels("BUDGET_CURRENCY", field))) > 1:
                 raise ValueError(f"Choose one option for {field}")
         if set(self.labels("BUDGET_CURRENCY", "Currency")) - {"USD"} and self.total_budget_usd:
-            raise ValueError("Convert the trip budget to USD before searching; no exchange rate was supplied")
+            raise ValueError(
+                "Convert the trip budget to USD before searching; no exchange rate was supplied"
+            )
         if self.start_bound("Earliest start", 0) > self.start_bound("Latest start", 1560):
             raise ValueError("Latest start must not precede earliest start")
         choices = self.labels("SHOPPING", "Purchase budget")
@@ -150,10 +180,7 @@ class Builder(BaseModel):
         ):
             raise ValueError("Selected country is outside selected continents")
         if self.end_date:
-            if (
-                not self.start_date
-                or not 0 <= (self.end_date - self.start_date).days <= 60
-            ):
+            if not self.start_date or not 0 <= (self.end_date - self.start_date).days <= 60:
                 raise ValueError("Checkout must be within 60 nights of check-in")
             if self.days and self.days != (self.end_date - self.start_date).days + 1:
                 raise ValueError("days does not agree with start_date/end_date")
@@ -205,21 +232,13 @@ class Builder(BaseModel):
         if self.countries or self.continents:
             values.update(
                 countries=self.countries
-                or [
-                    c
-                    for c, r in gazetteer()[1].items()
-                    if r["continentcode"] in self.continents
-                ],
+                or [c for c, r in gazetteer()[1].items() if r["continentcode"] in self.continents],
                 destination=self.city,
                 us_states=[],
             )
         if self.city or self.cities:
             values["destination"] = self.city
-        if (
-            self.adults
-            or self.children
-            or (self.party and normalize(self.party) == "solo")
-        ):
+        if self.adults or self.children or (self.party and normalize(self.party) == "solo"):
             values["travelers"] = (self.adults or 1) + self.children
         if self.start_date:
             values.update(month=self.start_date.month, year=self.start_date.year)
@@ -233,7 +252,13 @@ class Builder(BaseModel):
         transport = self.labels("TRANSPORTATION", "Getting to the destination")
         if transport:
             # The first choice is the primary outbound/return method, not a sum of alternatives.
-            values["mode"] = {"Flight": "fly", "Drive": "drive", "Cruise": "cruise",
-                              "Train": "train", "Ferry": "ferry", "Bus or coach": "bus",
-                              "Multimodal": "multimodal"}[transport[0]]
+            values["mode"] = {
+                "Flight": "fly",
+                "Drive": "drive",
+                "Cruise": "cruise",
+                "Train": "train",
+                "Ferry": "ferry",
+                "Bus or coach": "bus",
+                "Multimodal": "multimodal",
+            }[transport[0]]
         return values

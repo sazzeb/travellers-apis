@@ -7,6 +7,7 @@ from threading import Lock
 import geonamescache
 
 from travel.search.geography import normalize
+
 from .locations import directory
 
 
@@ -47,11 +48,15 @@ def suggestions(query, offset):
     end = bisect_left(rows, (term + "\U0010ffff",))
     matches = sorted(rows[start:end], key=lambda r: (r[0] != term, r[1], r[0]))
     places = []
-    for _, _, name, code, region, admin, iso3, city in matches[offset:offset + 20]:
+    for _, _, name, code, region, admin, iso3, city in matches[offset : offset + 20]:
         area = admin if code == "US" else region
         label = f"{name}, {area}" if area and area != name else name
-        places.append({
-            "code": code, "region": region if city else name, "city": name if city else "",
-            "label": f"{label} ({iso3})",
-        })
+        places.append(
+            {
+                "code": code,
+                "region": region if city else name,
+                "city": name if city else "",
+                "label": f"{label} ({iso3})",
+            }
+        )
     return {"places": places, "more": offset + 20 < len(matches)}

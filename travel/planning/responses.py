@@ -1,6 +1,9 @@
 from datetime import date
+
 from pydantic import BaseModel, Field
+
 from travel.search.responses import Outing, SearchResult, TripIdea
+
 from .builder import Builder
 from .places import Place
 

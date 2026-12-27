@@ -7,13 +7,14 @@ before any network calls, including failures in all denominators. No booking act
 """
 
 import argparse
+import json
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
-import json
 from pathlib import Path
 from time import monotonic
 
 from travel.search.intent import SearchRequest
+
 from .hotel_http import domain
 from .hotel_sites import inspect_one, merge
 from .responses import DetailedResult
@@ -58,13 +59,9 @@ def coverage(stay):
         "published_room_prices": bool(rates),
         "explicit_nightly_rates": any(r.get("per_night") for r in rates),
         "amenities_or_services": bool(stay.amenities or services),
-        "activities_with_images": any(
-            s.get("name") and s.get("image") for s in services
-        ),
+        "activities_with_images": any(s.get("name") and s.get("image") for s in services),
         "rating_and_review_count": bool(
-            rating.get("score")
-            and rating.get("count")
-            and rating.get("kind") == "reviews"
+            rating.get("score") and rating.get("count") and rating.get("kind") == "reviews"
         ),
         "booking_and_offers": bool(stay.booking_url and site.get("offers")),
     }
@@ -104,9 +101,7 @@ def report(selected, evidence, directory):
                 "room_images": sum(bool(r.get("image")) for r in rooms),
                 "room_descriptions": sum(bool(r.get("description")) for r in rooms),
                 "published_prices": sum(bool(r.get("rate")) for r in rooms),
-                "nightly_rates": sum(
-                    bool((r.get("rate") or {}).get("per_night")) for r in rooms
-                ),
+                "nightly_rates": sum(bool((r.get("rate") or {}).get("per_night")) for r in rooms),
                 "booking_link": bool(hotel.booking_url),
                 "offers": len(site.get("offers", [])),
                 "sources": site.get("sources", []),
@@ -116,9 +111,7 @@ def report(selected, evidence, directory):
         "sample_size": len(rows),
         "countries": dict(Counter(r["country"] for r in rows)),
         "status": dict(Counter(r["status"] for r in rows)),
-        "checks": {
-            key: sum(row["checks"][key] for row in rows) for key in rows[0]["checks"]
-        }
+        "checks": {key: sum(row["checks"][key] for row in rows) for key in rows[0]["checks"]}
         if rows
         else {},
         "all_ten": sum(r["all_ten"] for r in rows),
@@ -129,8 +122,7 @@ def report(selected, evidence, directory):
     }
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "coverage.json").write_text(
-        json.dumps({"summary": summary, "hotels": rows}, indent=2, ensure_ascii=False)
-        + "\n"
+        json.dumps({"summary": summary, "hotels": rows}, indent=2, ensure_ascii=False) + "\n"
     )
     return final, summary
 
@@ -144,13 +136,9 @@ def main():
     request = SearchRequest.model_validate_json(args.request.read_bytes())
     _, selected = sample(request, args.count)
     if not selected:
-        parser.error(
-            "The supplied filters did not yield any reviewable hotels with contact URLs"
-        )
+        parser.error("The supplied filters did not yield any reviewable hotels with contact URLs")
     args.output.mkdir(parents=True, exist_ok=True)
-    print(
-        f"Selected {len(selected)} of {args.count} requested distinct sites", flush=True
-    )
+    print(f"Selected {len(selected)} of {args.count} requested distinct sites", flush=True)
     evidence = {}
 
     def inspect(stay):
@@ -177,9 +165,7 @@ def main():
     DetailedResult.model_validate_json(payload)
     (args.output / "results.json").write_text(payload)
     print(json.dumps(summary, indent=2))
-    print(
-        f"Exact: {len(enriched.recommendations)}; alternatives: {len(enriched.alternatives)}"
-    )
+    print(f"Exact: {len(enriched.recommendations)}; alternatives: {len(enriched.alternatives)}")
 
 
 if __name__ == "__main__":
