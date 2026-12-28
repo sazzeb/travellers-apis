@@ -71,6 +71,7 @@ class IdentitySettings(BaseSettings):
 
 
 class TravelWiseSettings(DatasetSettings, IdentitySettings):
+    weekly_cleanup_token: SecretStr | None = None
     esim_go_api_key: SecretStr | None = None
     esim_go_sales_enabled: bool = False
     booking_mode: Literal["off", "test", "live"] = "off"

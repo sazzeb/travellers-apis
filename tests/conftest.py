@@ -38,3 +38,39 @@ def post_search(tmp_path, monkeypatch, signed_in_traveler):
         return response.json() if full_response else response.json()["recommendations"]
 
     return post
+
+
+@pytest.fixture
+def weekly_db(monkeypatch, request):
+    import os
+
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.pool import StaticPool
+
+    from travel.catalog import stay_store, weekly_events, weekly_interests, weekly_scheduler
+    from travel.core.database import engine
+
+    flag = request.module.__name__.split("_")[-1].upper()
+    if os.getenv("TRAVEL_TEST_" + flag) != "1":
+        pytest.skip("requires migrated PostgreSQL")
+    test_engine = create_engine(
+        engine.url, poolclass=StaticPool, connect_args={"options": "-c search_path=pg_temp"}
+    )
+    try:
+        with test_engine.begin() as db:
+            db.exec_driver_sql(
+                "CREATE TEMP TABLE homepage_week (LIKE public.homepage_week INCLUDING ALL)"
+            )
+            for index, module in enumerate((stay_store, weekly_events, weekly_interests)):
+                table = ("weekly_stay", "weekly_event", "weekly_interest")[index]
+                db.exec_driver_sql(
+                    f"CREATE TEMP TABLE {table} (LIKE public.{table} INCLUDING ALL, FOREIGN KEY(week_start) REFERENCES homepage_week ON DELETE CASCADE)"
+                )
+                monkeypatch.setattr(module, "engine", test_engine)
+                monkeypatch.setattr(
+                    module, "REFRESH_KEY", -10 * db.scalar(text("SELECT pg_backend_pid()")) - index
+                )
+            monkeypatch.setattr(weekly_scheduler, "engine", test_engine)
+        yield test_engine
+    finally:
+        test_engine.dispose()

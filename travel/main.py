@@ -10,6 +10,11 @@ from travel.bookings import router as booking_router
 from travel.catalog.events import router as events_router
 from travel.catalog.recommendations import router as recommendations_router
 from travel.catalog.routes import router as catalog_router
+from travel.catalog.stays import router as weekly_stays_router
+from travel.catalog.weekly_events import router as weekly_events_router
+from travel.catalog.weekly_interests import router as weekly_interests_router
+from travel.catalog.weekly_scheduler import maintain_homepage
+from travel.catalog.weekly_scheduler import router as weekly_schedule_router
 from travel.core.cache import destination_cache
 from travel.core.database import engine
 from travel.core.health import router as health_router
@@ -30,11 +35,12 @@ from travel.support import router as support_router
 async def lifespan(app: FastAPI):
     stop = asyncio.Event()
     notifications = asyncio.create_task(dispatch(stop))
+    homepage = asyncio.create_task(maintain_homepage(stop))
     try:
         yield
     finally:
         stop.set()
-        await notifications
+        await asyncio.gather(notifications, homepage)
         destination_cache.close()
         engine.dispose()
 
@@ -52,6 +58,10 @@ for router in (
     signup_link_router,
     accounts_router,
     catalog_router,
+    weekly_schedule_router,
+    weekly_stays_router,
+    weekly_events_router,
+    weekly_interests_router,
     events_router,
     recommendations_router,
     trip_search_router,

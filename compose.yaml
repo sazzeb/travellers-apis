@@ -14,11 +14,23 @@ services:
     command: alembic upgrade head
   api:
     <<: *service
+    volumes:
+      - ./data/search:/srv/data/search
     depends_on:
       migrate:
         condition: service_completed_successfully
     ports:
       - "127.0.0.1:8000:8000"
+  homepage:
+    <<: *service
+    command: python -m travel.catalog.weekly_scheduler
+    restart: unless-stopped
+    init: true
+    volumes:
+      - ./data/search:/srv/data/search:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
   worker:
     <<: *service
     depends_on:

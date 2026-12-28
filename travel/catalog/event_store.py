@@ -114,7 +114,16 @@ def event_city_hints(start, end):
 
 
 def offline_events(
-    *, city=None, country=None, start=None, end=None, keyword=None, segment=None, limit=-1, offset=0
+    *,
+    city=None,
+    country=None,
+    start=None,
+    end=None,
+    keyword=None,
+    segment=None,
+    limit=-1,
+    offset=0,
+    include_prices=False,
 ):
     path = store_path()
     if not path.is_file():
@@ -137,10 +146,13 @@ def offline_events(
             f"SELECT payload,updated FROM event WHERE {where} ORDER BY day,id LIMIT ? OFFSET ?",
             [*values, limit, offset],
         )
-        return [discovery_record(json.loads(payload), updated) for payload, updated in rows]
+        return [
+            discovery_record(json.loads(payload), updated, include_prices=include_prices)
+            for payload, updated in rows
+        ]
 
 
-def discovery_record(row, updated):
+def discovery_record(row, updated, *, include_prices=False):
     """Map the flat feed format to the Discovery fields consumed by trip planning."""
     venue = row.get("venue") or {}
     start = {
@@ -148,7 +160,17 @@ def discovery_record(row, updated):
         "localTime": row.get("eventStartLocalTime"),
     }
     image = row.get("eventImageUrl")
+    extra = {}
+    if include_prices:
+        extra["priceRanges"] = row.get("priceRanges") or [
+            {
+                "min": row.get("ticketMinPrice"),
+                "max": row.get("ticketMaxPrice"),
+                "currency": row.get("currencyCode"),
+            }
+        ]
     return {
+        **extra,
         "id": row["eventId"],
         "name": row["eventName"],
         "url": row.get("primaryEventUrl"),
